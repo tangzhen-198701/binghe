@@ -28,13 +28,65 @@ def check(a):
         return deny("信息不全或配置无效")
 
 
+def mission_check(a, policy):
+    """Validate a single, observed, unfinished quest step. Never initiate taps."""
+    q = a.get("quest")
+    if q is None:
+        return
+    if (a["kind"] not in ("free", "other") or type(q) is not dict
+            or q["tab"] not in ("daily", "main", "side")
+            or q["verified"] is not True or amount(q["remaining"]) == 0
+            or not isinstance(q["title"], str) or not q["title"].strip()):
+        raise ValueError("quest")
+    keys = set(a["costs"])
+    action = q["action"]
+    if action == "bandit":
+        target, actual = amount(q["level"]), amount(q["actual_level"])
+        if (not target or not actual or q["npc_verified"] is not True
+                or not keys <= {"stamina"} or q["comparison"] not in ("eq", "ge")
+                or actual < target or (q["comparison"] == "eq" and actual != target)):
+            raise ValueError("NPC or level")
+    elif action == "donate":
+        if not keys <= set(BASE) or q["ordinary"] is not True or amount(q["count"]) != 1:
+            raise ValueError("donation")
+    elif action == "speed":
+        queue = q["queue"]
+        if queue not in ("build", "research", "train", "heal") or q["queue_verified"] is not True:
+            raise ValueError("queue")
+        if len(keys) != 1 or not keys <= {"speed_any", "speed_" + queue}:
+            raise ValueError("speed pool")
+        key = next(iter(keys))
+        if amount(policy["items"][key]["minimum"]) < 500:
+            raise ValueError("floor")
+        stock = charge = pieces = 0
+        seen = set()
+        for pack in q["packs"]:
+            minutes = amount(pack["minutes"])
+            have, use = amount(pack["have"]), amount(pack["use"])
+            if minutes == 0 or use > have or minutes in seen:
+                raise ValueError("pack")
+            seen.add(minutes)
+            stock += minutes * have
+            charge += minutes * use
+            pieces += use
+        cost = a["costs"][key]
+        if stock != cost["balance"] or charge != cost["total"] or charge * 60 > amount(q["seconds_left"]):
+            raise ValueError("total")
+        if (q["unit"] not in ("minutes", "times", "completion")
+                or (q["unit"] == "minutes" and charge > q["remaining"])
+                or (q["unit"] == "times" and pieces != 1)):
+            raise ValueError("overrun")
+    else:
+        raise ValueError("unknown quest")
+
+
 def _check(a):
     p = json.loads(POLICY.read_text(encoding="utf-8"))["spending_policy"]
     if (p["payments"] != "never" or p["unknown_item"] != "lock"
             or p["purchases"] != "never" or p["floor_percent"] != 10):
         return deny("配置无效")
     permitted_keys = set(FLAGS) | {"kind", "mode", "text", "costs", "level", "next_cost",
-                                     "furnace_paid", "prerequisite_verified"}
+                                     "furnace_paid", "prerequisite_verified", "quest"}
     if type(a) is not dict or set(a) - permitted_keys:
         return deny("输入字段异常")
     text = a["text"]
@@ -54,6 +106,10 @@ def _check(a):
     costs = a["costs"]
     if type(costs) is not dict or (kind == "free") != (len(costs) == 0):
         return deny("扣减明细不匹配")
+    try:
+        mission_check(a, p)
+    except (ValueError, KeyError, TypeError):
+        return deny("任务未核实、目标不匹配或道具明细异常")
     if kind == "free":
         if re.search(r"消耗|扣除|扣减|花费|需用|使用道具|使用元宝|补足|补充体力|支付|价格|原价|折扣|限购", normalized):
             return deny("免费标识与扣减线索冲突")
@@ -83,7 +139,11 @@ def _check(a):
                     return deny("火炉扣减状态不明")
                 reserve = 0 if a["furnace_paid"] else need
         elif key not in BASE and rule["scope"] == "target_only":
-            if a["mode"] != "target" or "limit" not in item or "spent" not in item:
+            if key.startswith("speed_"):
+                floor = max(floor, 500)
+            if a.get("quest") is not None:
+                pass  # mission_check restricts task, resource, level, queue and amount
+            elif a["mode"] != "target" or "limit" not in item or "spent" not in item:
                 reasons.append("无专项额度")
         else:
             return deny("资源配置异常")
