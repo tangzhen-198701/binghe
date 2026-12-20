@@ -1,0 +1,257 @@
+import { writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { launchOptions, measure } from './web_launch.mjs'
+import { createInterface } from 'node:readline'
+import { join } from 'node:path'
+import { GameCapture, viewport, canvasPixels, loginFrame } from './web_capture.mjs'
+
+const url = 'https://www.wanyiwan.top/game/sgbhsd'
+const capture = new GameCapture()
+let context, page, automated, openedAt, displaySession
+let headlessSession
+let crashed = false
+let lastCommand
+function watchPage(target) {
+  if (headlessSession) target.on('popup', popup => popup.close().catch(() => {}))
+  if (import.meta.main) target.once('close', () => { if (target === page) process.stdin.destroy() })
+  target.once('crash', () => {
+    if (target !== page) return
+    crashed = true
+    console.error(new Date().toISOString(), 'Game renderer crashed', lastCommand,
+      'seconds since navigation', Math.round((performance.now() - openedAt) / 1000))
+  })
+}
+
+// Playwright returns bounding boxes relative to the main viewport even in nested frames.
+async function gameSurface() {
+  const candidates = []
+  for (const frame of page.frames()) {
+    for (const node of await frame.locator('canvas').all()) {
+      const box = await measure(node)
+      if (!box || box.width < 200 || Math.abs(box.width / box.height - 9/16) > .025) continue
+      if (box.x < 0 || box.y < 0 || box.x + box.width > viewport.width + 1 ||
+          box.y + box.height > viewport.height + 1) continue
+      candidates.push({box,node,frame})
+    }
+  }
+  return candidates.sort((a,b) => b.box.height-a.box.height)[0]
+}
+
+async function gameBox(selected) {
+  const main = await gameSurface()
+  if (!main) throw Error('未找到游戏画面，等待页面就绪')
+  if (selected) {
+    selected.node = main.node
+    selected.frame = main.frame
+  }
+  return main.box
+}
+
+// This HTML dialog covers the canvas, so a successful canvas capture cannot
+// be a prerequisite. Only an explicit request may interact with the overlay.
+async function retryNetwork(activePage) {
+  const source = activePage.url()
+  const surface = await gameSurface()
+  if (!surface) return false
+  const {box,frame} = surface
+  const labels = ['您的网络不稳定，请检查网络连接。','重试','重启游戏']
+    .map(text => frame.getByText(text,{exact:true}).filter({visible:true}))
+  const counts = await Promise.all(labels.map(node => node.count()))
+  if (counts.some(count => count !== 1)) return false
+  const parts = await Promise.all(labels.map(measure))
+  if (!parts.every(p => p && p.x >= box.x && p.y >= box.y &&
+      p.x + p.width <= box.x + box.width && p.y + p.height <= box.y + box.height)) return false
+  const [notice,retry,restart] = parts
+  if (notice.y + notice.height > Math.min(retry.y,restart.y) ||
+      retry.x + retry.width > restart.x || Math.abs(retry.y-restart.y) > box.height*.025) return false
+  if (activePage !== page || crashed || !automated || activePage.url() !== source) return false
+  capture.ready = false
+  await labels[1].click({timeout:1200})
+  return true
+}
+
+async function navigate() {
+  capture.ready = false
+  openedAt = performance.now()
+  await page.goto(url, {waitUntil:'commit', timeout: 115000}).catch(error => {
+    if (error.name !== 'TimeoutError' && !error.message.includes('net::ERR_')) throw error
+  })
+}
+async function attachPage() {
+  displaySession = await context.newCDPSession(page)
+  capture.ready = false
+  // Keep rendering when the user returns to the assistant. Never focus the
+  // desktop window, resize the page or toggle focus during a capture.
+  await displaySession.send('Emulation.setFocusEmulationEnabled', {enabled:true})
+  watchPage(page)
+  navigate().catch(error => console.error(error.name))
+}
+
+async function connect(mode) {
+  const options = launchOptions(mode,capture.pixelRatio)
+  // Keep visibility fixed even if a page crashes or the worker reconnects.
+  headlessSession ??= options.headless
+  if (headlessSession !== options.headless) throw Error('不可在无窗口和可见网页之间切换')
+  automated = mode !== 'login'
+  const title = headlessSession ? '无窗口网页' : automated ? '可视网页' : '独立登录'
+  capture.ready = false
+  capture.lastBox = null
+  if (page && !page.isClosed() && !crashed) {
+    // Only an explicit request to open the login window selects the tab.
+    if (!automated) await page.bringToFront()
+    return title
+  }
+  // Disconnect the old close handler before replacing a broken session.
+  page = undefined
+  await context?.close()
+  context = undefined
+  crashed = false
+  try {
+    context = await chromium.launchPersistentContext(
+      join(process.env.LOCALAPPDATA, 'IceAgeAutoCompanion', 'Chrome'), options)
+    page = context.pages()[0] ?? await context.newPage()
+    await attachPage()
+    return title
+  } catch (error) {
+    page = undefined
+    await context?.close().catch(() => {})
+    context = undefined
+    throw error
+  }
+}
+
+export async function handle({ command, mode, path, x, y, direction }) {
+  if (command === 'connect' || command === 'mode') return connect(mode)
+  if (!page) throw Error('网页未连接，请重新连接')
+  if (command === 'recover' && automated && crashed && !page.isClosed()) {
+    capture.downgrade('游戏标签页崩溃')
+    const old = page
+    page = await context.newPage()
+    crashed = false
+    await old.close().catch(() => {})
+    await attachPage()
+    return true
+  }
+  if (crashed) throw Error('Target crashed')
+  if (page.isClosed()) throw Error('游戏标签页已关闭，请重新连接')
+  const activePage = page
+  const current = new URL(page.url())
+  if (['about:', 'chrome-error:', 'chrome:'].includes(current.protocol))
+    throw Error('导航中，等待页面就绪')
+  if (current.origin + current.pathname.replace(/\/$/, '') !== url)
+    throw Object.assign(Error('网页已离开游戏地址，请检查登录状态'), { code: 'LOGIN_REQUIRED' })
+  if (command === 'retryNetwork' && automated) return retryNetwork(activePage)
+  if (command === 'reloadMap' && automated) {
+    // Only after the game URL check. Never replay an input when reloading.
+    openedAt = performance.now()
+    capture.ready = false
+    await activePage.reload({waitUntil:'commit', timeout:12000})
+    return true
+  }
+  const drawer = command === 'scrollTown'
+  const treasure = command === 'scrollTreasure'
+  const troops = command === 'scrollTraining'
+  const scroll = drawer || treasure || troops || ['scrollDaily','scrollQuest','scrollSearch'].includes(command)
+  if (automated && (command === 'click' || scroll) && !capture.ready)
+    throw Error('尚未获取当前画质的有效画面，已拦截操作')
+  if (scroll && automated) {
+    const box = await gameBox()
+    const quest = command === 'scrollQuest'
+    const tabs = command === 'scrollSearch' || troops
+    if (tabs && direction !== undefined && !['left','right'].includes(direction)) throw Error('未知的搜索栏滚动方向')
+    const slideLeft = tabs && direction === 'left'
+    if ((drawer || treasure) && !['up','down'].includes(direction)) throw Error('未知的列表滚动方向')
+    // Drag through the middle of the drawer, away from its right-hand action buttons.
+    const steps = drawer || treasure ? 16 : tabs ? 12 : quest ? 8 : 28
+    const [left,top] = troops
+      ? capture.inputPoint(box, 484 + (slideLeft ? 389 : 87), 182 + 414)
+      : treasure
+      ? capture.inputPoint(box, 484 + 118, 182 + (direction === 'down' ? 690 : 390))
+      : drawer
+      ? capture.inputPoint(box, 484 + 110, 182 + (direction === 'down' ? 525 : 290))
+      : capture.inputPoint(box, tabs ? (slideLeft ? 895 : 590) : 722, tabs ? 926 : 182 + 846 * (quest ? .75 : .72))
+    const travel = treasure ? (direction === 'down' ? 300 : -300) / 846
+      : drawer ? (direction === 'down' ? 235 : -235) / 846
+      : tabs ? 0 : steps * (quest ? .041 : .014)
+    if (activePage !== page || crashed) throw Error("页面已切换")
+    await activePage.mouse.move(left, top)
+    await activePage.mouse.down()
+    try {
+      for(let i=1;i<=steps;i++){
+        const dx = tabs ? box.width * (slideLeft ? -1 : 1) * (troops ? .37 : .64) * i / steps : 0
+        const dy = box.height * travel * i / steps
+        await activePage.mouse.move(left + dx, top - dy)
+        await new Promise(resolve=>setTimeout(resolve,32))
+      }
+      await new Promise(resolve=>setTimeout(resolve,300))
+    } finally { await activePage.mouse.up() }
+  } else if (command === 'screen') {
+    try {
+      const selected = {}
+      const result = automated
+        ? await capture.capture(() => gameBox(selected),
+            height => canvasPixels(selected.node,selected.frame,height))
+        : await loginFrame(displaySession)
+      if (activePage !== page || crashed || page.url() !== current.href) throw Error('网页正在跳转，等待页面就绪')
+      await writeFile(path, result.png)
+      capture.ready = automated
+      return result.info
+    } catch (error) {
+      if (!page.isClosed() && /Not attached to an active page|Session closed|Target closed/i.test(error.message))
+        throw Error('截图会话已断开，等待页面就绪')
+      throw error
+    }
+  } else if (command === 'click' && automated &&
+             x >= 0 && x < viewport.width && y >= 87 && y < 1032) {
+    // Convert the template-space point to the live game element.
+    const box = await gameBox()
+    if (activePage !== page || crashed) throw Error("页面已切换")
+    await activePage.mouse.click(...capture.inputPoint(box,x,y))
+  } else throw Error('禁止在登录模式或网页范围外点击')
+  return true
+}
+
+if (import.meta.main) try {
+  for await (const line of createInterface({ input: process.stdin })) {
+    try {
+      const req = JSON.parse(line)
+      lastCommand = req.command
+      // A crashed renderer may never answer a pending DOM or screenshot request.
+      const target = page
+      let onCrash
+      let value
+      try {
+        if (target && automated && !['connect','mode','recover'].includes(req.command)) {
+          const failure = new Promise((_, reject) => {
+            onCrash = () => reject(Error('Target crashed'))
+            target.once('crash', onCrash)
+          })
+          value = await Promise.race([handle(req), failure])
+        } else {
+          value = await handle(req)
+        }
+      } finally {
+        if (onCrash) target.off('crash', onCrash)
+      }
+      if (req.capture && req.command !== 'screen') {
+        await new Promise(resolve=>setTimeout(resolve,1800))
+        await handle({command:'screen',path:req.capture})
+      }
+      console.log('ICE_RPC ' + JSON.stringify({ value }))
+    } catch (e) {
+      if (/Target crashed|Page crashed/i.test(e.message)) crashed = true
+      if (crashed && automated) {
+        console.error(new Date().toISOString(), 'PAGE_CRASHED during', lastCommand)
+        console.log('ICE_RPC ' + JSON.stringify({error:'游戏标签页崩溃，请重新连接', code:'PAGE_CRASHED'}))
+        continue
+      }
+      const message = e.message.split('\n')[0]
+      console.error(new Date().toISOString(), message.replace(/https?:\/\/\S+/g, '[url]'))
+      console.log('ICE_RPC ' + JSON.stringify({ error: message, code: e.code }))
+    }
+  }
+} finally {
+  await context?.close()
+}
+
+

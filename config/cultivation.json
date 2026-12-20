@@ -1,0 +1,6 @@
+{
+  "priority": ["貂蝉", "赵云", "郭嘉", "蔡文姬", "关银屏"],
+  "allow_equipment_fodder": true,
+  "allow_universal_shards": true,
+  "prefer_recommended_donations": true
+}

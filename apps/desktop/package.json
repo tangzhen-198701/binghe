@@ -1,0 +1,14 @@
+{
+  "name": "@ice/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node ../../scripts/python.mjs build",
+    "test": "node ../../scripts/python.mjs test",
+    "start": "node ../../scripts/python.mjs start"
+  },
+  "dependencies": {
+    "@ice/core": "workspace:*",
+    "@ice/device": "workspace:*"
+  }
+}

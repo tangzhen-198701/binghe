@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+profiles/
+debug/
+*.log
+*.db
+
+node_modules/
+.coverage
+htmlcov/
+dist/
+logs/

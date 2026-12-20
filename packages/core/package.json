@@ -1,0 +1,9 @@
+{
+  "name": "@ice/core",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node ../../scripts/python.mjs build",
+    "test": "node ../../scripts/python.mjs test"
+  }
+}

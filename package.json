@@ -1,0 +1,20 @@
+{
+  "name": "ice-age-auto-companion",
+  "private": true,
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "daily:replay": "node scripts/python.mjs replay",
+    "daily": "node scripts/python.mjs daily",
+    "daily:preview": "node scripts/python.mjs preview",
+    "coverage": "node scripts/python.mjs coverage",
+    "setup": "node scripts/python.mjs setup",
+    "start": "pnpm --filter @ice/desktop start",
+    "dev": "pnpm start",
+    "auto:web": "node scripts/auto.mjs --web", "auto": "node scripts/auto.mjs", "auto:stop": "node scripts/auto.mjs --stop",
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test",
+    "check": "pnpm run build && pnpm test",
+    "monitor": "node scripts/python.mjs monitor"
+  }
+}
+

@@ -1,0 +1,12 @@
+{
+  "name": "@ice/device",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node ../../scripts/python.mjs build",
+    "test": "node ../../scripts/python.mjs test && node tests/capture.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}
