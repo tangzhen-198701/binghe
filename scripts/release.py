@@ -17,9 +17,11 @@ with ZipFile(out / "IceAgeAutoCompanion.zip", "w", ZIP_DEFLATED) as archive:
     for icon in ("helmet", "bracers", "armor", "boots", "archers", "infantry", "cavalry"):
         name = f"docs/05-战斗与武将/equipment/{icon}.png"
         archive.write(root / name, name)
+    # Development desktop exports (apps/desktop/devtools and config/development.json) stay local.
     for folder in ("apps/desktop", "packages/core", "packages/device", "scripts"):
         base = root / folder
         for pattern in ("*.py", "*.mjs", "package.json", "tests/*.py", "tests/*.mjs", "beacon_assets/*.png"):
             for path in base.glob(pattern):
-                archive.write(path, path.relative_to(root))
+                if path.name != "test_round_files.py":
+                    archive.write(path, path.relative_to(root))
 

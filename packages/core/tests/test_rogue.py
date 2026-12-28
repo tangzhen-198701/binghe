@@ -122,6 +122,7 @@ class BackgroundOcrTests(unittest.TestCase):
         vision.load.side_effect = reference
         result, world = reference("daily/10"), reference("raidqueue").copy()
         # No available gift or alliance help after returning from the arena.
+        world[191:207,195:211] = 0
         world[65:108,209:266] = 0
         world[710:774,259:320] = 0
         phone.screen.return_value = world

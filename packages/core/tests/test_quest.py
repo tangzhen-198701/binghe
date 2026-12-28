@@ -1,5 +1,7 @@
 import unittest
 from itertools import repeat
+from dataclasses import replace
+from gameplay import load_rules, rule_session
 from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
@@ -9,6 +11,27 @@ from quest import Quest, ReportTurn, ReportRetry, parse_quest, stamina, search_l
 
 
 class QuestTest(unittest.TestCase):
+    def test_report_title_on_small_capture_and_verified_close(self):
+        from quest import reference, report_title, report_close
+        class Frame(np.ndarray):
+            pass
+        im = np.zeros((846,476,3),np.uint8).view(Frame)
+        im.source_pixels = np.zeros((496,280,3),np.uint8)
+        reader = Mock()
+        reader.read.side_effect = ["王线任务","主线任务","日常任务"]
+        self.assertIsNone(report_title(reader,im))
+        reader.read.side_effect = lambda image,b,*s: "王线任务" if b[0]==172 else "主线任务"
+        self.assertEqual(report_title(reader,im),"主线任务")
+        for name,x,y in (("close",449,88),("main",124,744),("daily",347,744)):
+            self.assertIsNone(report_close(reader,im))
+            icon = reference("tab_"+name)
+            h,w = icon.shape[:2]
+            im[y-h//2:y-h//2+h,x-w//2:x-w//2+w] = icon
+        self.assertEqual(report_close(reader,im),(449,88))
+        reader.read.side_effect = None
+        reader.read.return_value = "王线任务"
+        self.assertIsNone(report_close(reader,im))
+
     def test_report_reopens_when_first_tap_only_dismisses_guide(self):
         from quest import read_task, reference
         stop, reader = Mock(), Mock()
@@ -79,6 +102,49 @@ class QuestTest(unittest.TestCase):
             dismiss_search(image, tap)
         tap.assert_called_once()
 
+    def test_yellow_boundary_needs_bandit_and_clear_right_snow(self):
+        from quest import dismiss_search, reference
+        im = reference("raid9").copy()
+        im[410:435,86:109] = (15,211,237)
+        im[419:448,365:394] = (254,222,212)
+        tap = Mock()
+        dismiss_search(im,tap)
+        tap.assert_called_once_with(379,433,1.5)
+        with patch("quest.search_panel",return_value=False), patch("quest.town_button",return_value=True):
+            from quest import tap_clear_snow
+            tap_clear_snow(im,tap,97,422)
+            self.assertEqual(tap.call_count,2)
+        tap.reset_mock()
+        im[430:438,375:383] = 10
+        with self.assertRaisesRegex(RuntimeError,"空白"):
+            dismiss_search(im,tap)
+        tap.assert_not_called()
+
+    def test_drawer_intercepted_by_search_requires_clear_opposite_snow(self):
+        from quest import dismiss_search, reference
+        im = reference("raid9").copy()
+        im[76:158,92:175] = 0
+        im[410:435,86:109] = 0
+        im[419:448,365:394] = (195,134,112)
+        tap = Mock()
+        with patch("town_queue.drawer_handle",return_value=(18,381)), patch("quest.search_icon",return_value=(41,403)):
+            dismiss_search(im,tap)
+            im[419:448,365:394] = (205,146,126)
+            dismiss_search(im,tap)
+            im[427:438,375:385] = 0
+            with self.assertRaisesRegex(RuntimeError,"空白"):
+                dismiss_search(im,tap)
+        self.assertEqual([c.args for c in tap.call_args_list],[(379,433,1.5)]*2)
+
+    def test_hd_victory_label_rejects_shadow_and_changed_text(self):
+        from quest import bandit_victory_hd, game_sample
+        im = np.zeros((846,476,3),np.uint8)
+        im[748:768,352:420] = game_sample("bandit_victory_hd")
+        self.assertTrue(bandit_victory_hd(im))
+        self.assertFalse(bandit_victory_hd(im//2))
+        im[748:768,365:390] = 0
+        self.assertFalse(bandit_victory_hd(im))
+
     def test_dispatch_cost_needs_exact_label_and_price(self):
         from quest import dispatch_cost_confirmed
         reader = Mock()
@@ -99,6 +165,19 @@ class QuestTest(unittest.TestCase):
         reader.read.side_effect = ["出征队列", "其他内容", "出征队列", "您可以通过以下途径获得行军队列"]
         self.assertIsNone(queue_offer_close(reader, image))
         self.assertEqual(queue_offer_close(reader, image), (426+w//2, 241+h//2))
+
+    def test_lower_queue_offer_follows_close_icon(self):
+        from quest import queue_offer_close, reference
+        image = np.zeros((846,476,3), np.uint8)
+        icon = reference("tab_close")
+        h, w = icon.shape[:2]
+        x, y = 440-w//2, 298-h//2
+        image[y:y+h,x:x+w] = icon
+        reader = Mock()
+        reader.read.side_effect = lambda im,box,s: {280:"出征队列",331:"您可以通过以下途径获得行军队列"}.get(box[1])
+        self.assertEqual(queue_offer_close(reader, image), (440,298))
+        reader.read.side_effect = lambda *args: "前往购买"
+        self.assertIsNone(queue_offer_close(reader, image))
 
     def test_scroll_detection_ignores_resampling_but_not_row_changes(self):
         import cv2
@@ -370,6 +449,20 @@ class QuestTest(unittest.TestCase):
 
 
 class TeamWaitTests(unittest.TestCase):
+    def test_handoff_reads_new_world_hud_twice_after_empty_city_drawer(self):
+        from quest import verified_teams
+        city, world = object(), object()
+        self.hit.side_effect = lambda im,*args: im is world
+        self.frame.return_value = world
+        recover = Mock(return_value=(world, ""))
+        with patch("quest.exit_city",return_value=True), patch("town_queue.is_drawer_open",return_value=False), \
+                patch("quest.queue_count",side_effect=["1/3","1/3"]) as read:
+            result = verified_teams(self.reader,self.frame,self.hit,self.stop,self.log,
+                                    image=city,free_slot=True,recover=recover,defer_busy=True)
+        self.assertEqual(result,(world,False,1))
+        self.assertEqual(read.call_count,2)
+        recover.assert_called_once_with(city)
+
     def test_handoff_limits_total_queue_reads_even_when_counts_keep_changing(self):
         from dataclasses import replace
         from gameplay import current_rules, rule_session
@@ -507,6 +600,20 @@ class TeamWaitTests(unittest.TestCase):
 
 
 class HuntWaitTests(unittest.TestCase):
+    def test_independent_dispatch_releases_previous_progress_on_new_turn(self):
+        self.phone.mode = "background"
+        goal = Quest(17,17,40,"支线任务")
+        turn = ReportTurn(pending=goal)
+        self.task.update(raid3=True, continuous=True, report_turn=turn)
+        self.enterContext(patch("bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
+        with rule_session(replace(load_rules(), bandit_confirm_progress=False)), patch("construction.run_idle"):
+            self.run_hunt(["0/3"]*2,[goal])
+        self.assertIsNone(turn.pending)
+        self.rules.reserve.assert_called_once()
+        self.assertEqual(self.rules.confirm_dispatch.call_count,2)
+        self.assertEqual(self.events.count(("tap",236,815)),1)
+
     def test_unfinished_scan_yields_only_in_plan_and_keeps_pending_march(self):
         from quest import read_task
         self.phone.mode = "background"
@@ -545,6 +652,25 @@ class HuntWaitTests(unittest.TestCase):
         self.assertFalse(turn.deferred)
         self.rules.reserve.assert_not_called()
 
+    def test_side_resume_keeps_final_daily_scan(self):
+        from quest import read_task
+        main = Mock(attempted=True,arena_check=None)
+        stop,reader = Mock(),Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        daily = np.full((846,476,3),220,np.uint8)
+        side = daily.copy()
+        current = [side]
+        actions = []
+        def tap(x,y,delay):
+            actions.append(x)
+            if x==365:
+                current[0] = daily
+        reader.read.side_effect = lambda im,box,*a: ("日常任务" if im is daily else "主线任务") if box[0]==172 else ""
+        with patch("quest.task_control",side_effect=lambda im,k:{"tasks":(32,690),"daily":(365,743),"close":(449,90)}[k]):
+            read_task(Mock(),reader,lambda:current[0],tap,stop,Mock(),main=main,_resume_main=True)
+        self.assertEqual(actions,[32,365,449])
+        main.attempt.assert_not_called()
+
     def test_plan_full_queue_checks_goals_then_yields_without_waiting_or_rescanning(self):
         self.phone.mode="background"
         turn = ReportTurn()
@@ -566,6 +692,8 @@ class HuntWaitTests(unittest.TestCase):
         turn = ReportTurn()
         self.task.update(raid3=True, continuous=True, report_turn=turn)
         goal = Quest(17,17,40,"支线任务")
+        self.enterContext(patch("bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
         with patch("construction.run_idle") as idle:
             self.run_hunt(["0/3"]*2,[goal])
             self.assertEqual(turn.pending, goal)
@@ -605,6 +733,7 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_not_called()
 
     def setUp(self):
+        self.enterContext(rule_session(replace(load_rules(), bandit_confirm_progress=True)))
         self.enterContext(patch("quest.control", side_effect=lambda im, name: {
             "加级": (404,564), "减级": (71,564), "搜索": (237,641),
             "出征": (236,815), "平均分配": (86,638)}.get(name, (100,400))))
@@ -843,11 +972,29 @@ class HuntWaitTests(unittest.TestCase):
         self.tap.assert_not_called()
         self.rules.reserve.assert_not_called()
 
+    def test_shortage_toast_ends_turn_before_adjustment_or_dispatch(self):
+        from round_audit import verdict
+        self.task.update(raid3=True, continuous=True, use_free_slot=True)
+        self.phone.mode = "background"
+        self.reader.read.side_effect = lambda im, box, *a: (
+            "当前兵员 不足" if box == (0,100,476,660) else self.read_label(im,box,*a))
+        with patch("bandit_formation.recommended",return_value=2150000), \
+             patch("bandit_formation.reinforce") as adjust:
+            self.run_hunt(["0/3"]*4, [Quest(17,19,40)])
+        adjust.assert_not_called()
+        self.rules.reserve.assert_not_called()
+        self.assertNotIn(("tap",236,815), self.events)
+        message = self.log.call_args.args[0]
+        self.assertIn("当前兵员不足",message)
+        self.assertEqual(verdict([message])[0],"条件不满足")
+
     def test_crash_on_dispatch_does_not_replay(self):
         self.assert_uncertain_dispatch_stops([Quest(17,19,40)])
 
     def test_crash_on_dispatch_requires_progress_even_after_main_check(self):
         self.task["raid3"] = True
+        self.enterContext(patch("bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
         with patch("main_task.MainTask") as main:
             main.return_value.attempted = True
             self.assert_uncertain_dispatch_stops([])
@@ -865,21 +1012,13 @@ class HuntWaitTests(unittest.TestCase):
         self.phone.request.assert_called_once_with("recover")
         self.rules.reserve.assert_called_once()
 
-    def test_17_and_above_raises_lower_panel_to_17_then_verifies_card(self):
-        self.reader.read.side_effect = ["等级17","流寇等级17","胜券在握","出征10"]
-        self.run_hunt(["0/3"]*8,[Quest(17,19,40),Quest(17,40,40)],panel=[16,17])
-        plus = ("tap",404,564)
-        self.assertEqual(self.events.count(plus),1)
-        self.assertLess(self.events.index(plus),self.events.index(("tap",237,641)))
-        self.rules.reserve.assert_called_once()
-
-    def test_17_and_above_lowers_higher_panel_to_17(self):
-        self.run_hunt(["0/3"]*8,[Quest(17,19,40),Quest(17,40,40)],panel=[18,17])
-        minus = ("tap",71,564)
-        self.assertEqual(self.events.count(minus), 1)
-        self.assertLess(self.events.index(minus), self.events.index(("tap",237,641)))
-        self.assertNotIn(("tap",404,564), self.events)
-        self.rules.reserve.assert_called_once()
+    def test_default_level_mismatch_never_changes_search_or_dispatches(self):
+        for level in (16,18):
+            with self.assertRaisesRegex(ReportRetry,"不调整等级"):
+                self.run_hunt(["0/3"]*8,[Quest(17,19,40)],panel=[level])
+        for point in [(404,564),(71,564),(237,641)]:
+            self.assertNotIn(("tap",*point),self.events)
+        self.rules.reserve.assert_not_called()
 
     def test_changed_or_missing_cost_blocks_registration_and_dispatch(self):
         for label in ("出征、15", "出征"):
@@ -910,7 +1049,7 @@ class HuntWaitTests(unittest.TestCase):
         self.assertEqual(self.events.count(("tap",236,815)), 1)
 
     def test_locked_level_does_not_search_lower(self):
-        with self.assertRaisesRegex(RuntimeError,"无法调至17级"):
+        with self.assertRaisesRegex(ReportRetry,"不调整等级"):
             self.run_hunt(["0/3"]*6,[Quest(17,19,40)],panel=[16,16])
         self.assertNotIn(("tap",237,641),self.events)
         self.rules.reserve.assert_not_called()
@@ -1008,6 +1147,15 @@ class HuntWaitTests(unittest.TestCase):
         self.assertEqual(seen, ["scrollSearch","流寇","搜索"])
         self.rules.reserve.assert_called_once()
 
+    def test_event_in_first_slot_does_not_hide_second_bandit_tab(self):
+        from quest import game_sample, reference, reveal_bandit_tab
+        image = reference("raid7").copy()
+        image[690:799] = 0
+        image[701:789,112:199] = game_sample("bandit_tab")
+        with patch("quest.search_panel",return_value=True):
+            self.assertEqual(reveal_bandit_tab(image,self.phone,self.frame,self.stop,self.log),(155,745))
+        self.phone.request.assert_not_called()
+
     def test_search_carousel_stops_on_panel_change_cancel_or_two_swipes(self):
         from quest import reveal_bandit_tab
         for panels, cancelled, moves in (([True, False], False, 1),
@@ -1018,7 +1166,7 @@ class HuntWaitTests(unittest.TestCase):
                 stop.wait.return_value = cancelled
                 with patch("quest.search_panel", side_effect=panels), \
                      patch("quest.bandit_tab", return_value=None), \
-                     self.assertRaises(InterruptedError if cancelled else RuntimeError):
+                     self.assertRaises(InterruptedError if cancelled else ReportRetry):
                     reveal_bandit_tab(None, phone, self.frame, stop, self.log)
                 self.assertEqual(phone.request.call_args_list, [unittest.mock.call("scrollSearch")] * moves)
 

@@ -9,7 +9,7 @@ import numpy as np
 @lru_cache(None)
 def _icon(name, left=0, top=0, right=None, bottom=None):
     path = Path(__file__).resolve().parents[2] / "profiles" / f"{name}.png"
-    if name.startswith("home_") or name in ("region_town", "mall_title", "mall_back"):
+    if name.startswith("home_") or name in ("back", "region_town", "mall_title", "mall_back"):
         path = Path(__file__).with_name("beacon_assets") / f"{name}.png"
     return cv2.imdecode(np.fromfile(path, np.uint8), 1)[top:bottom, left:right].copy()
 
@@ -61,9 +61,24 @@ def mall_back_point(image):
 def town_point(image):
     """Match tower base and 城镇 together, excluding the changing sky."""
     h, w = image.shape[:2]
-    return _locate(image, (max(0, w-210), max(0, h-160), w, h),
-                   (_icon("raid34", 384, 774, 436, 838), _icon("region_town")),
-                   (1, .97, 1.03, .94, 1.06))
+    scales = (1, .97, 1.03, .94, 1.06)
+    point = _locate(image, (max(0, w-210), max(0, h-160), w, h),
+                    (_icon("raid34", 384, 774, 436, 838), _icon("region_town")), scales)
+    if point or (h, w) != (846, 476):
+        return point
+    # A distance badge can cover the roof on a remote world target. Keep
+    # the click below it and require the badge as well as the lit caption.
+    base = _locate(image, (365, 784, 462, 846), (_icon("raid34", 384, 802, 436, 838),), scales)
+    if base:
+        x, y = base
+        # On some targets the distance circle is over the left edge of
+        # the tower. Keep the same area and brightness checks in both cases.
+        for left in (x-30, x-50):
+            badge = image[y-64:y-18, left:left+50]
+            brown = cv2.inRange(badge, (46, 81, 135), (78, 120, 184))
+            white = cv2.inRange(badge, (224, 224, 224), (255, 255, 255))
+            if cv2.countNonZero(brown) >= 660 and cv2.countNonZero(white) >= 95:
+                return base
 
 
 def exit_point(image):
@@ -79,10 +94,11 @@ def report_point(image):
     h, w = image.shape[:2]
     # Tests and desktop captures may include black borders outside the game.
     box = (0, 663, 64, 719) if (h, w) == (846, 476) else (0, h*3//4, w//3, h)
-    return _locate(image, box, (_icon("raid35", 14, 673, 50, 709),), (1, .96, 1.04))
+    return _locate(image, box, (_icon("raid35", 14, 673, 50, 709),
+                                _icon("home_report")), (1, .96, 1.04))
 
 
 def daily_point(image):
     """The daily menu moves vertically with the rest of the city HUD."""
-    return _locate(image, (0, 420, 68, 490),
+    return _locate(image, (0, 420, 68, 605),
                    (_icon("daily/15", 13, 441, 47, 469),), (1, .96, 1.04))

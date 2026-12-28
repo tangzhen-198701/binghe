@@ -7,7 +7,7 @@ import numpy as np
 from quest import exit_city, match_icon, reference, search_panel, town_button
 
 
-def _arrow(image, left, right, template):
+def _arrow(image, left, right, template, limit=.08):
     # Keep the chevron's brightness so a modal overlay cannot pass this check.
     top = 325 if len(image) >= 600 else 0
     area = image[top:top+115 if top else None, left:right]
@@ -15,7 +15,7 @@ def _arrow(image, left, right, template):
     if area.shape[0] < h or area.shape[1] < w:
         return None
     score, _, (x,y), _ = cv2.minMaxLoc(cv2.matchTemplate(area, template, cv2.TM_SQDIFF_NORMED))
-    if score < .08:
+    if score < limit:
         return left+x+w//2, top+y+h//2
 
 
@@ -53,6 +53,15 @@ def _collapse(image):
         # require the same continuous panel margin as for a complete arrow.
         tip = _arrow(image, 236, 257, arrow[:,:11])
         if not tip:
+            # A passing sparkle can cover the chevron and a strip of its margin.
+            point = _arrow(image, 227, 276, arrow, .13)
+            if point:
+                x, y = point
+                edge = image[y-190:y+200,x-27:x-19]
+                heading = reference("daily/22")[303:320,9:67]
+                if (edge.shape[:2] == (390,8) and (edge.mean(axis=2) < 125).mean() > .85
+                        and match_icon(image[y-90:y-38,:90], heading, .79, (1,))):
+                    return point
             return None
         point = tip[0]+5, tip[1]
     x,y = point
@@ -73,6 +82,14 @@ _NUMBERED = re.compile(r"(?:出征|行军)队列[0-9]+")
 _STATUS = re.compile(rf"空闲中|点击解锁|未解锁|(?:出征|行军|返回|归来|返程|采集|驻守|集结|增援)中|{_TIMER.pattern}")
 
 
+def _white_timer(reader, panel, center):
+    # A green progress bar can obscure white digits in grayscale.
+    digits = panel[center-10:center+10,54:179].min(axis=2)
+    padded = np.pad(digits,3)
+    value = reader.read(padded,(0,0,padded.shape[1],padded.shape[0]),6,160)
+    return value if _TIMER.fullmatch(value) else ""
+
+
 def _march_rows(reader, panel, lines, heading, top, bottom):
     """Read the numbered rows up to the first locked slot, never the row shortcuts."""
     def field(center, pattern):
@@ -81,8 +98,8 @@ def _march_rows(reader, panel, lines, heading, top, bottom):
             return text
         # Whole-panel OCR can merge the gold name and the white status.
         box = (58, center-10, 118, 20)
-        for threshold in (None, 150):
-            text = reader.read(panel, box, 4, threshold)
+        for scale, threshold in ((4,None), (4,150), (3,None), (5,None)):
+            text = reader.read(panel, box, scale, threshold)
             if pattern.fullmatch(text):
                 return text
         return ""
@@ -93,9 +110,17 @@ def _march_rows(reader, panel, lines, heading, top, bottom):
         center = top + 23 + round((index-1)*47.6)
         if center + 28 > bottom:
             return None
-        if field(center, _NUMBERED) != f"{heading}{index}":
-            return None
-        status = field(center+18, _STATUS)
+        expected = f"{heading}{index}"
+        merged = [t for t,x,y in lines if 65 <= x <= 170 and abs(y-center-9) <= 6]
+        if len(merged) == 1 and merged[0].startswith(expected) and _STATUS.fullmatch(merged[0][len(expected):]):
+            status = merged[0][len(expected):]
+        else:
+            if field(center, _NUMBERED) != expected:
+                return None
+            status = field(center+18, _STATUS)
+            if not status:
+                # A timer can only mark an already numbered row occupied.
+                status = _white_timer(reader,panel,center+18)
         if status in ("点击解锁", "未解锁"):
             return (used, index-1) if index > 1 else None
         if not status:
@@ -147,10 +172,8 @@ def _summary(reader, panel, headings):
         bottom = headings[i+1][0] if i+1 < len(headings) else len(panel)
         timers = []
         for center in range(y+42,bottom-9,47):
-            digits = panel[center-10:center+10,54:179].min(axis=2)
-            padded = np.pad(digits, 3)
-            value = reader.read(padded, (0,0,padded.shape[1],padded.shape[0]), 6, 160)
-            if _TIMER.fullmatch(value):
+            value = _white_timer(reader,panel,center)
+            if value:
                 timers.append(value)
         yield " ".join([name,*timers])
 
@@ -204,6 +227,10 @@ def scan_town_queues(phone, reader, frame, tap, stop, log) -> tuple[int,int] | N
             if first == second:
                 count = first
             break
+        if any(n in ("出征队列", "行军队列") for _,n in headings) and page >= 2:
+            if getattr(image, "metadata", None) and previous is not None and cv2.absdiff(previous,panel[:,5:49]).mean() < 3:
+                from frame_diagnostics import failure
+                failure(log, location, image, "未读清完整出征队列，保留现场")
         # The left icon column stays still at the end, unlike ticking timers.
         icons = panel[:,5:49]
         if previous is not None and cv2.absdiff(previous,icons).mean() < 3:

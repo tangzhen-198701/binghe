@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 import re
 
+from sampling import stable_task as _stable
 import cv2
 import numpy as np
 
@@ -39,7 +40,9 @@ def construction_heading(im):
     if arrow:
         y = arrow[1]-210
         return (_find(im,"heading",(0,y,104,y+65),.79)
-                or _find(im,"top",(0,y,104,y+65),.82))
+                or _find(im,"top",(0,y,104,y+65),.82)
+                or (_find(im,"top",(0,y,104,y+65),.73)
+                    and _find(im,"heading",(0,y,104,y+65),.74)))
 
 
 def idle_build(im):
@@ -60,11 +63,35 @@ def idle_build(im):
 
 
 def _identity(reader, im, box):
+    readings = set()
     for scale in (4,5,3):
-        text = reader.read(im,box,scale)
+        text = reader.read(im,box,scale).replace("倉库", "仓库")
         match = re.fullmatch(r"([\u4e00-\u9fff]{2,10})等级([1-9]\d?)", text)
         if match:
-            return match[1], int(match[2])
+            identity = match[1], int(match[2])
+            if identity in readings:
+                return identity
+            readings.add(identity)
+
+
+def housing_backdrop(reader, im):
+    """Dismiss a guided residential furniture panel without tapping either upgrade."""
+    from task_guides import fingertips
+    from gameplay import current_rules
+    if not current_rules().guide_target_assist:
+        return
+    tips = list(fingertips(im))
+    if len(tips) != 1:
+        return
+    x, y = tips[0]
+    if not (380 <= x <= 445 and 180 <= y <= 510 and _blue(im[y-10:y+18,361:388])):
+        return
+    identity = _identity(reader,im,(4,y-14,200,39))
+    if not identity or not re.fullmatch("民居[甲乙丙丁戊己庚辛壬癸]?",identity[0]):
+        return
+    if (reader.read(im,(153,y+94,170,42),4) == "当前选择"
+            and re.fullmatch(r"需要建筑等级达到:?[1-9]\d?级",reader.read(im,(109,y+257,270,45),4))):
+        return 238,y-45
 
 
 def recommended(reader, im):
@@ -107,30 +134,51 @@ def _resource(im, y):
             return key
 
 
-def upgrade_panel(reader, im):
+def upgrade_panel(reader, im, *, diagnostics=None):
+    def blocked(reason):
+        if diagnostics is not None:
+            diagnostics.append(reason)
+
     header = _find(im,"conditions",(144,170,335,610),.79)
     if not header:
-        return
+        return blocked("未识别升级条件标题")
     cross = building_icon(im,"x") or building_icon(im,"cross")
     if not cross or cross[0] < 425 or cross[1] >= header[1]-20:
-        return
+        return blocked("未核实升级面板关闭按钮")
     identity = _identity(reader,im,(133,cross[1]-19,210,40))
     if not identity:
-        return
+        # A wide title can be clipped on a resampled frame. Only use a
+        # complete name and level agreed by independent scale readings.
+        box = (118,cross[1]-21,240,44)
+        matches = [m.groups() for scale in (3,4,5)
+                   if (m := re.fullmatch(r"([一-龥]{2,10})等级([1-9]\d?)", reader.read(im,box,scale)))]
+        if len(matches) < 2 or len(set(matches)) != 1:
+            return blocked("未读清建筑名称和当前等级")
+        identity = matches[0][0], int(matches[0][1])
     clock = _find(im,"clock",(262,738,362,839),.78)
     if not clock:
-        return
+        return blocked("未核实普通升级计时图标")
     y = clock[1]-10
     blue = im[y-17:y+18,251:447]
-    if not (_blue(blue[:,:40]) and _blue(blue[:,-34:])):
+    # On the guided panel the hand can hide the right half of the label
+    # and part of the button. Require both the outer rim and the timed glyph.
+    timed = _find(im,"timed",(293,y-27,400,y+10),.77)
+    if not (_blue(blue[:,:40]) and (_blue(blue[:,-34:]) or
+            (timed and _blue(im[y-14:y+8,438:452])))):
         return
     # The normal button has a timer; the gold instant completion is on the left.
-    if not (_find(im,"timed",(293,y-27,400,y+10),.77)
+    from task_guides import near_target
+    if not (timed or near_target(im, (347,y), 40)
             or reader.read(im,(302,y-22,90,28),4) == "升级"):
         return
     requirements, missing = [], []
     for index in range(9):
         cy = header[1]+32+round(index*39.5)
+        # A four-row sheet ends at the original-time caption above the buttons.
+        if requirements and y-50 <= cy <= y-30 and not _blue(im[cy-5:cy+5,16:38]) and (
+                cv2.inRange(im[cy-5:cy+5,16:38],(84,56,35),(109,82,65)).mean() < 40
+                or cv2.inRange(im[cy-7:cy+7,20:220],(87,55,32),(93,61,38)).mean() > 235):
+            break
         if cy+17 >= y-28:
             return
         # The table alternates two blue backgrounds. A clipped or unmarked
@@ -144,11 +192,11 @@ def upgrade_panel(reader, im):
         green = _find(im,"check",(285,cy-17,338,cy+17),.78)
         red = _red_cross(tile)
         if bool(green) == red:
-            return
+            return blocked(f"第{index+1}行条件标记未核实")
         kind = _resource(im,cy)
         if red:
             if not kind:
-                return  # Building level or other non-resource prerequisite.
+                return blocked(f"第{index+1}行前置条件未满足或资源类型未核实")
             missing.append(kind)
         requirements.append(kind or "building")
     else:
@@ -157,7 +205,7 @@ def upgrade_panel(reader, im):
         return Upgrade(identity,(347,y),tuple(requirements),tuple(missing))
 
 
-def refill_button(im):
+def refill_button(im, tabs=4):
     """Recognize only the resource-pack sheet, not shop offers or single-use buttons."""
     title = _find(im,"refill_title",(160,42,318,335),.8)
     button = _find(im,"refill_button",(137,570,339,846),.82)
@@ -166,26 +214,16 @@ def refill_button(im):
     x,y = button
     if not _blue(im[y-12:y+10,x-108:x-77]) or not _blue(im[y-12:y+10,x+77:x+108]):
         return
-    # The four basic resource tabs sit just above the single blue action.
+    if tabs not in range(1,5):
+        return
     strip = im[y-90:y-37,:]
     green = cv2.inRange(strip,(0,173,0),(162,255,154))
-    if not all(cv2.countNonZero(green[:,cx-18:cx+18]) > 34 for cx in (112,228,345,460)):
+    if not all(cv2.countNonZero(green[:,cx-18:cx+18]) > 34 for cx in (112,228,345,460)[:tabs]):
         return
     return button
 
 
-def _stable(task, read, tries=5):
-    previous = None
-    for _ in range(tries):
-        if task.stop.wait(.35):
-            raise InterruptedError
-        current = read(task.frame())
-        if current and current == previous:
-            return current
-        previous = current
-
-
-def _drawer_top(task, phone):
+def _drawer_top(task, phone, *, ready=None):
     image = task.frame()
     location = queue_map(image)
     if not location:
@@ -197,9 +235,14 @@ def _drawer_top(task, phone):
         task.click(handle,1)
     for attempt in range(5):
         image = task.frame()
+        if attempt == 0 and not _collapse(image) and queue_map(image) == location and drawer_handle(image):
+            # The first post-click capture can still show the closed drawer.
+            if task.stop.wait(.45):
+                raise InterruptedError
+            image = task.frame()
         if not _collapse(image) or queue_map(image) != location:
             return
-        if construction_heading(image):
+        if construction_heading(image) or (ready and ready(image)):
             return image
         if attempt < 4:
             if task.stop.is_set():
@@ -272,16 +315,25 @@ def _submit(task, phone, db, offer, allow_refill):
     if offer.missing and not allow_refill:
         task.log("建造 · 资源不足，已关闭一键补齐，跳过升级")
         return
+    if not reserve_upgrade(db, offer.identity):
+        task.log(f"建造 · {name} {level}级已提交过，不重复升级或补齐")
+        return
+    _apply_upgrade(task, phone, db, offer)
+
+
+def reserve_upgrade(db, identity):
     # Persist before the first interaction that might spend anything. A lost
     # screenshot or a restart must never authorize a second submission.
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS construction(
             name TEXT, level INTEGER, state TEXT, PRIMARY KEY(name,level))""")
         inserted = db.execute("INSERT OR IGNORE INTO construction VALUES(?,?,'pending')",
-                              offer.identity).rowcount
-    if not inserted:
-        task.log(f"建造 · {name} {level}级已提交过，不重复升级或补齐")
-        return
+                              identity).rowcount
+    return bool(inserted)
+
+
+def _apply_upgrade(task, phone, db, offer):
+    name, level = offer.identity
     task.click(offer.button,2)
     if offer.missing:
         refill = _stable(task,refill_button)
@@ -295,10 +347,10 @@ def _submit(task, phone, db, offer, allow_refill):
                 return _close_sheet(im)
             return upgrade_panel(task.reader,im)
 
-        updated = _stable(task,after_fill)
+        updated = _stable(task,after_fill,label="建筑补齐后核验")
         if isinstance(updated,tuple):  # 获取更多 stayed open. Only dismiss it.
             task.click(updated,1)
-            updated = _stable(task,lambda im: upgrade_panel(task.reader,im))
+            updated = _stable(task,lambda im: upgrade_panel(task.reader,im),label="建筑升级面板")
         if (not updated or updated.identity != offer.identity or updated.missing
                 or updated.requirements != offer.requirements):
             task.log("建造 · 未确认原建筑条件全部满足，不再点击")
@@ -322,33 +374,13 @@ def run_idle(task, phone, db, allow_refill, *, build=True):
         image = collect_and_train(task, phone, db, image)
     if image is None and not _collapse(task.last_image):
         return
-    def follow():
-        if image is None or not idle_build(image):
-            task.log("建造 · 未发现可核实的空闲建造队列")
-            return
-        point = _stable(task,idle_build)
-        if not point:
-            return
-        task.log("建造 · 已确认空闲建造队列，查看游戏推荐")
-        task.click(point,3)
-        guided = _stable(task,lambda im: recommended(task.reader,im))
-        if not guided:
-            task.log("建造 · 未核实建筑名称和引导箭头，跳过")
-            return
-        identity, point = guided
-        task.log(f"建造 · 推荐{identity[0]} {identity[1]}级，核对升级前置条件")
-        task.click(point,2)
-        offer = _stable(task,lambda im: upgrade_panel(task.reader,im))
-        if not offer or offer.identity != identity:
-            task.log("建造 · 建筑不符、前置条件未满足或按钮未读清，跳过")
-            return
-        from gameplay import current_rules
-        from building_memory import remember
-        if current_rules().remember_buildings:
-            remember({identity[0].replace("伐木场","伐木厂"): identity[1]}, "升级详情", task.log)
-        _submit(task,phone,db,offer,allow_refill)
-
-    if build:
-        follow()
-    if not task.stop.is_set():
+    if build and image is not None:
+        from city_build import dismiss, move, run_build
+        run_build(task, phone, db, task.policy.building_order, allow_refill, page=image)
+        if not task.stop.is_set():
+            dismiss(task)
+            if task.city_zoomed_out:
+                move(task, phone, "in")
+                task.city_zoomed_out = False
+    elif not task.stop.is_set():
         _back(task)

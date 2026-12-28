@@ -38,6 +38,7 @@ class Settings(unittest.TestCase):
         a = self.ui
         for control in a.board.checks.values():
             control.state(["!selected"])
+        a.board.poll.enabled.state(["!selected"])
         with self.assertRaises(ValueError):
             a.run(True)
         a.board.checks["任务奏报"].state(["selected"])

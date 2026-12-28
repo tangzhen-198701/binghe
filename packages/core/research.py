@@ -31,8 +31,10 @@ class Panel:
     counts: dict
 
 
-def panel_close(lines, image):
-    title = label(lines, "科研加速")
+def panel_close(lines, image, heading="科研加速"):
+    if not isinstance(lines,(list,tuple)):
+        return
+    title = label(lines, heading)
     if not title or abs(title[0] - image.shape[1] // 2) > 20:
         return
     point = building_icon(image, "cross") or building_icon(image, "x")
@@ -40,8 +42,58 @@ def panel_close(lines, image):
         return point
 
 
-def read_panel(task):
+def academy_accel(reader, image):
+    from beacon import locate
+    # The pulsing guide covers the right chevron and part of the label.
+    # Require the academy title and either the label or the adjacent
+    # research flag in the same four-button menu. Never tap the flag.
+    point = locate(image, "research_accel", (200, 315, 413, 707), .74)
+    if point:
+        x, y = point
+        from task_guides import near_target
+        if (reader.read(image, (x-81, y-197, 105, 40), 3) == "太学院"
+                and (locate(image, "academy_research_flag", (x+32, y-73, x+87, y-14), .87)
+                     or reader.read(image, (x-34, y+17, 68, 35), 3).strip("`.,") == "加速"
+                     or locate(image, "research_accel_label", (x-13, y+18, x+21, y+45), .85)
+                     or near_target(image,point,32))):
+            return point
+
+
+def idle_academy(reader, image):
+    # Only the three-button menu has 升级 directly beneath the academy.
+    return (reader.read(image,(206,310,75,34),3) == "太学院"
+            and any(reader.read(image,(123,496,66,30),s).strip("·.-") == "详情" for s in (3,4,5))
+            and reader.read(image,(205,528,65,28),3) == "升级"
+            and not academy_accel(reader,image))
+
+
+def academy_menu_close(reader, image):
+    from troop_training import blank_snow_below
+    point = academy_accel(reader,image)
+    if not point and idle_academy(reader,image):
+        point = (238,505)
+    if point:
+        return blank_snow_below(image,point)
+
+
+def read_panel(task, *, from_report=False):
     image = task.frame()
+    if from_report:
+        previous = None
+        for attempt in range(5):
+            point = academy_accel(task.reader, image)
+            if point and point == previous:
+                task.log("科研 · 已定位太学院，打开加速面板")
+                task.click(point, 1.5)
+                image = task.frame()
+                break
+            if not point and panel_close(task.reader.labels(image), image):
+                break
+            previous = point
+            if attempt < 4:
+                if task.stop.wait(.25):
+                    raise InterruptedError
+                image = task.frame()
     lines = task.reader.labels(image)
     if not panel_close(lines, image):
         return
@@ -60,9 +112,8 @@ def read_panel(task):
 
 def use_packs(task, daily, key):
     reserve = task.policy.research_speed_reserve_minutes
-    panel = read_panel(task)
+    panel = read_panel(task, from_report=True)
     if not panel:
-        task.log("科研 · 未确认科研加速面板、剩余时间或科研专用包，跳过")
         return
     total = sum(m*n for (_,m),n in panel.counts.items())
     task.log(f"科研 · 专用包共 {total} 分钟，保留 {reserve} 分钟，完成需 {(panel.seconds+59)//60} 分钟")
@@ -93,6 +144,24 @@ def use_packs(task, daily, key):
             return
         choice = safe_use(fresh.image, item, task.reader, item.count,
                           category="research", labels=fresh.labels)
+        # The max slider sometimes rounds down. Wait for the actual timer
+        # to cross the minute, then reprice and recheck before any submission.
+        seconds = fresh.seconds % 60
+        if (choice and minutes == 1 and len(batches) == 1 and count > 1
+                and choice[1] == count-1 and 0 < seconds <= 30):
+            task.log(f"科研 · 滑块少 1 分钟，等待 {seconds+1} 秒后重新核对")
+            if task.stop.wait(seconds+1):
+                raise InterruptedError
+            updated = read_panel(task)
+            if (not updated or updated.counts != fresh.counts
+                    or not fresh.seconds-seconds-15 <= updated.seconds <= fresh.seconds-seconds
+                    or charges(updated.items,updated.seconds,reserve) != [(kind,minutes,count-1)]
+                    or [i for i in updated.items if selected(updated.image,i)] != [item]):
+                task.log("科研 · 等待后库存、倒计时或选择变化，不使用加速包")
+                return
+            count -= 1
+            choice = safe_use(updated.image, item, task.reader, item.count,
+                              category="research", labels=updated.labels)
         if not choice or choice[1] != count:
             task.log(f"科研 · 未确认蓝色使用按钮、{count} 件道具及对应总时间，跳过")
             return
@@ -119,7 +188,18 @@ def use_packs(task, daily, key):
 def accelerate(task, daily, key):
     entry = use_packs(task, daily, key)
     image = task.frame()
-    close = panel_close(task.reader.labels(image), image)
+    lines = task.reader.labels(image)
+    close = panel_close(lines, image)
+    if not entry and not close and not any(t in ("科研加速","建造加速","练兵加速") for t,_,_ in lines):
+        point = academy_menu_close(task.reader,image)
+        if point and not task.stop.wait(.35):
+            image = task.frame()
+            if academy_menu_close(task.reader,image) == point:
+                task.log("科研 · 核实太学院环形菜单和空白雪地，收起菜单")
+                task.click(point,1)
+                image = task.frame()
+        elif not any("加速" in t for t,_,_ in lines):
+            task.log("科研 · 未确认科研加速面板，跳过")
     if close:
         task.click(close, 1.5)
         image = task.frame()

@@ -1,5 +1,6 @@
 import gc
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -20,7 +21,6 @@ class Workflow(unittest.TestCase):
             file=Path(temp.name) / "tasks.json",
             vision=app.Vision(temp.name),
             root=Path(temp.name),
-            Phone=MagicMock(),
             BrowserWindow=MagicMock(),
             select=MagicMock(return_value=[0, 0, 16, 16]),
         ).items():
@@ -36,6 +36,43 @@ class Workflow(unittest.TestCase):
             0, 255, (32, 32, 3), dtype=np.uint8
         )
 
+    def test_daily_children_defaults_persistence_and_master(self):
+        from gameplay import DAILY_ITEMS
+        from task_board import TaskBoard
+        board = self.ui.board
+        self.assertEqual(tuple(board.daily_checks), DAILY_ITEMS)
+        self.assertTrue(set(DAILY_ITEMS) <= set(dict(board.selected())["每日任务"]))
+        board.daily_checks["科研加速"].invoke()
+        saved = board.snapshot()
+        restored = TaskBoard(self.win, saved, board.order, lambda: None)
+        self.assertNotIn("科研加速", dict(restored.selected())["每日任务"])
+        restored.options["每日任务"]["每日必做"].invoke()
+        self.assertEqual(dict(restored.selected())["每日任务"], ("演武场",))
+        self.assertTrue(restored.daily_checks["七擒孟获"].instate(["disabled"]))
+        restored.options["每日任务"]["每日必做"].invoke()
+        for box in restored.daily_checks.values():
+            if box.instate(["selected"]):
+                box.invoke()
+        self.assertEqual(dict(restored.selected())["每日任务"], ("演武场",))
+
+    def test_maximize_probe_reads_ten_frames_and_detects_resize(self):
+        a = self.ui
+        browser = MagicMock()
+        view = dict(state="maximized", viewWidth=2566, viewHeight=1447, resizeCount=2)
+        a.stop.clear()
+        with patch.object(a, "run_web", side_effect=lambda name, fn: fn(browser)), patch.object(
+            a.stop, "wait", return_value=False
+        ):
+            browser.request.side_effect = [True, view, view]
+            a.check_maximized()
+            self.assertEqual(browser.method_calls, [
+                call.request("maximizeGame"), call.request("viewStatus"),
+                *[call.screen(game_only=True)] * 10, call.request("viewStatus")
+            ])
+            browser.request.side_effect = [True, view, dict(view, resizeCount=3)]
+            with self.assertRaises(app.PageLoading):
+                a.check_maximized()
+
     def wait(self):
         a = self.ui
         for _ in range(800):
@@ -46,9 +83,133 @@ class Workflow(unittest.TestCase):
         self.fail("worker timeout")
 
     def choose(self,*names):
-        for key,control in self.ui.board.checks.items():
+        controls = dict(self.ui.board.checks, 轮询任务=self.ui.board.poll.enabled)
+        for key,control in controls.items():
             if control.instate(["selected"]) != (key in names):
                 control.invoke()
+
+    def test_alliance_migration_and_explicit_stop(self):
+        from gameplay import ALLIANCE_OPTIONS, BUILDING_ORDER
+        from task_board import plan_rows
+        from poll_board import poll_options
+        board = self.ui.board
+        poll = board.poll
+        self.assertEqual(list(board.options["每日任务"]), ["演武场","每日必做"])
+        self.assertTrue(poll.alliance_open)
+        self.assertTrue(all(k in poll.selection()["items"] for k in ALLIANCE_OPTIONS))
+        saved = board.snapshot()
+        saved["每日任务"].update(items=["演武场","领取同盟礼物"],alliance_configured=True)
+        migrated = poll_options(None, saved, BUILDING_ORDER)
+        self.assertEqual(set(migrated["items"]).intersection(ALLIANCE_OPTIONS), {"领取同盟礼物"})
+        self.assertEqual(plan_rows(saved, board.order)["每日任务"][2], ["演武场"])
+        self.choose("轮询任务")
+        self.assertEqual(board.selected(), [])
+        poll.order.reverse()
+        poll.options["自动同盟战争"].invoke()
+        poll.subtoggle.invoke()
+        other = app.App(self.win).board.poll
+        self.assertEqual(other.snapshot(), poll.snapshot())
+        self.assertFalse(other.alliance_open)
+        self.assertNotIn("自动同盟战争", other.selection()["items"])
+        self.assertTrue(other.selection()["alliance"])
+        poll.alliance.invoke()
+        self.assertFalse(poll.selection()["alliance"])
+        self.assertFalse(set(poll.selection()["items"]).intersection(ALLIANCE_OPTIONS))
+
+    def test_campaign_migrates_once_and_is_independent_of_alliance(self):
+        from gameplay import BUILDING_ORDER, CAMPAIGN_POLL
+        from poll_board import poll_options
+        poll = self.ui.board.poll
+        poll.alliance.invoke()
+        self.assertIn(CAMPAIGN_POLL, poll.selection()["items"])
+        poll.options[CAMPAIGN_POLL].invoke()
+        saved = poll.snapshot()
+        self.assertNotIn(CAMPAIGN_POLL, app.App(self.win).board.poll.selection()["items"])
+        saved.pop("campaign_configured")
+        self.assertIn(CAMPAIGN_POLL, poll_options(saved, None, BUILDING_ORDER)["items"])
+
+    def test_march_gift_migrates_once_and_respects_selection(self):
+        from gameplay import BUILDING_ORDER, MARCH_POLL
+        from poll_board import poll_options
+        poll = self.ui.board.poll
+        self.assertIn(MARCH_POLL, poll.selection()["items"])
+        poll.options[MARCH_POLL].invoke()
+        saved = poll.snapshot()
+        self.assertNotIn(MARCH_POLL, app.App(self.win).board.poll.selection()["items"])
+        saved.pop("march_configured")
+        self.assertIn(MARCH_POLL, poll_options(saved, None, BUILDING_ORDER)["items"])
+        active = []
+        with patch.object(self.ui, "_execute_plan", side_effect=lambda *a,**kw:
+                          active.append(app.current_rules().march_gift)):
+            for items in ([], [MARCH_POLL]):
+                self.ui.execute_plan(self.ui.phone, [], None, 60, polling=dict(items=items))
+        self.assertEqual(active, [False, True])
+
+    def test_free_healing_persists_independently(self):
+        from gameplay import HEAL_POLL
+        poll = self.ui.board.poll
+        poll.alliance.invoke()
+        self.assertIn(HEAL_POLL, poll.selection()["items"])
+        poll.options[HEAL_POLL].invoke()
+        self.assertNotIn(HEAL_POLL, app.App(self.win).board.poll.selection()["items"])
+
+    def test_nobility_poll_is_opt_in_and_independent_of_alliance(self):
+        from gameplay import NOBILITY_POLL
+        poll = self.ui.board.poll
+        self.assertNotIn(NOBILITY_POLL, poll.selection()["items"])
+        poll.alliance.invoke()
+        poll.options[NOBILITY_POLL].invoke()
+        self.assertIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
+        poll.options[NOBILITY_POLL].invoke()
+        self.assertNotIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
+
+    def test_mail_poll_defaults_off_and_persists_independently(self):
+        from gameplay import MAIL_POLL
+        poll = self.ui.board.poll
+        self.assertNotIn(MAIL_POLL, poll.selection()["items"])
+        poll.alliance.invoke()
+        self.assertTrue(poll.options[MAIL_POLL].instate(["!disabled"]))
+        poll.options[MAIL_POLL].invoke()
+        self.assertIn(MAIL_POLL, poll.selection()["items"])
+        other = app.App(self.win).board.poll
+        self.assertIn(MAIL_POLL, other.selection()["items"])
+        other.options[MAIL_POLL].invoke()
+        self.assertNotIn(MAIL_POLL, app.App(self.win).board.poll.selection()["items"])
+
+    def test_poll_recruit_saved_choice_and_upgrade(self):
+        from gameplay import BUILDING_ORDER, RECRUIT_POLL
+        from poll_board import poll_options
+        poll = self.ui.board.poll
+        self.assertIn(RECRUIT_POLL,poll.selection()["items"])
+        poll.options[RECRUIT_POLL].invoke()
+        saved = poll.snapshot()
+        self.assertNotIn(RECRUIT_POLL,poll_options(saved,None,BUILDING_ORDER)["items"])
+        saved.pop("recruit_configured")
+        self.assertIn(RECRUIT_POLL,poll_options(saved,None,BUILDING_ORDER)["items"])
+
+    def test_only_polling_runs_immediately_and_never_during_preview(self):
+        self.choose("轮询任务")
+        a = self.ui
+        def visit(browser, config):
+            self.assertTrue(config["alliance"])
+            self.assertIn("空闲研究", config["items"])
+            a.stop.set()
+        with patch("app.messagebox.askyesno",return_value=True), patch.object(a,"polling_step",side_effect=visit) as run:
+            a.run(True)
+            self.wait()
+            run.assert_not_called()
+            a.run(False)
+            self.wait()
+            run.assert_called_once()
+
+    def test_normal_tasks_do_not_trigger_timed_shortcuts(self):
+        policy = app.current_rules()
+        observed = []
+        with patch.object(self.ui, "daily_step", side_effect=lambda *args, **kw:
+                          observed.append((app.current_rules().home_help, app.current_rules().home_gift))):
+            self.ui.execute_plan(self.ui.phone, [("每日任务", ("每日必做",))], None, 60, dry=True)
+        self.assertEqual(observed, [(False, False)])
+        self.assertEqual(app.current_rules(), policy)
 
     def test_drag_toggle_and_persist(self):
         self.win.deiconify()
@@ -81,7 +242,7 @@ class Workflow(unittest.TestCase):
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno",return_value=True), \
                 patch("runner._wait_between_reports",side_effect=[False,True,False,True]) as wait, \
                 patch("runner.cycle",side_effect=lambda *args:calls.append("任务奏报")):
-            a.start_button.invoke()
+            a.run(False)
             self.wait()
             self.assertEqual(calls,list(app.TASK_OPTIONS)*2)
             self.assertIn("第 2 轮 · 每日任务",a.log.get("1.0","end"))
@@ -126,9 +287,9 @@ class Workflow(unittest.TestCase):
         a.phone.mode = "background"
         steps = []
         with patch("app.messagebox.askyesno",return_value=True), \
-                patch("app.Daily"),patch("extra_tasks.prepare_start",side_effect=lambda d:steps.append("返回")), \
+                patch("plan_executor.Daily"),patch("extra_tasks.prepare_start",side_effect=lambda d:steps.append("返回")), \
                 patch.object(a,"daily_step",side_effect=lambda *args,**kw:steps.append("每日")):
-            a.start_button.invoke()
+            a.run(False)
             self.wait()
             self.assertEqual(steps,["返回","每日"])
             a.run(True)
@@ -159,7 +320,7 @@ class Workflow(unittest.TestCase):
         taps = []
         class Playback(Daily):
             def __init__(self, browser, reader, **kwargs):
-                super().__init__(browser,reader,app.root,**kwargs)
+                super().__init__(browser,reader,**kwargs)
             def frame(self, delay=0):
                 self.ensure_active()
                 self.last = stages[len(taps)]
@@ -168,10 +329,10 @@ class Workflow(unittest.TestCase):
                 taps.append((x,y))
         a.phone.mode = "background"
         with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
-                patch("app.Daily",Playback),patch("app.Reader",return_value=Mock()), \
+                patch("plan_executor.Daily",Playback),patch("plan_executor.Reader",return_value=Mock()), \
                 patch("runner._wait_between_reports",return_value=True), \
                 patch("runner.cycle",side_effect=lambda *args:taps.append("奏报")):
-            a.start_button.invoke()
+            a.run(False)
             self.wait()
         self.assertEqual(taps,[(30,628),(208,215),(238,780),(66,802),"奏报"])
         self.assertIn("已确认返回地图",a.log.get("1.0","end"))
@@ -182,13 +343,95 @@ class Workflow(unittest.TestCase):
         a.board.move("任务奏报",-1)
         calls = []
         with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
-                patch("app.Daily"),patch("beacon.run_beacon",side_effect=lambda *_:calls.append("烽火台")), \
+                patch("plan_executor.Daily"),patch("beacon.run_beacon",side_effect=lambda *_:calls.append("烽火台")), \
                 patch("beacon.leave_board",side_effect=lambda *_:calls.append("返回")), \
                 patch("runner._wait_between_reports",return_value=True), \
                 patch("runner.cycle",side_effect=lambda *_:calls.append("奏报")):
             a.run(False)
             self.wait()
         self.assertEqual(calls,["奏报","烽火台","返回"])
+
+    def test_beacon_capture_timeout_hands_off_without_repeating_input(self):
+        from browser_connection import PageLoading
+        self.choose("烽火台","任务奏报")
+        a = self.ui
+        with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
+                patch.object(a,"beacon_step",side_effect=PageLoading("网页截图超时")) as beacon, \
+                patch.object(a,"restore_map") as restore, \
+                patch("runner._wait_between_reports",return_value=True), \
+                patch("runner.cycle",return_value=None) as report:
+            a.run(False)
+            self.wait()
+            beacon.assert_called_once()
+            restore.assert_called_once()
+            report.assert_called_once()
+
+    def test_daily_capture_timeout_recovers_once_and_continues_remaining_groups(self):
+        a = self.ui
+        a.phone.mode = "background"
+        order = []
+        def search(*args, **kwargs):
+            order.append("每日任务")
+            raise app.CaptureTimeout("网页截图超时，等待页面就绪")
+        with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
+                patch("extra_tasks.prepare_start"), patch.object(a,"daily_step", side_effect=search), \
+                patch.object(a,"caravan_step", side_effect=lambda *args: order.append("商队")), \
+                patch.object(a,"treasure_step", side_effect=lambda *args: order.append("寻宝")), \
+                patch.object(a,"beacon_step", side_effect=lambda *args, **kw: order.append("烽火台")), \
+                patch("web_ready.reload_map", side_effect=lambda *args: order.append("刷新")), \
+                patch("runner._wait_between_reports",return_value=True), \
+                patch("runner.cycle",side_effect=lambda *args: order.append("任务奏报")):
+            a.run(False)
+            self.wait()
+        self.assertEqual(order,["每日任务","刷新","商队","寻宝","烽火台","任务奏报"])
+        self.assertIn("本轮暂缓",a.log.get("1.0","end"))
+
+    def test_gift_decision_keeps_dialog_open_and_stops_next_group(self):
+        from daily import ManualDecision
+        a = self.ui
+        plan = [("商队",("同盟商队",)),("寻宝",())]
+        with patch("extra_tasks.prepare_start"), patch.object(a,"restore_map") as restore, \
+                patch.object(a,"caravan_step",side_effect=ManualDecision("送礼后等待玩家决定")), \
+                patch.object(a,"treasure_step") as treasure:
+            with self.assertRaises(ManualDecision):
+                a.execute_plan(a.phone,plan,None,0)
+        restore.assert_not_called()
+        treasure.assert_not_called()
+
+    def test_interrupted_daily_panel_does_not_cancel_subsequent_groups(self):
+        from quest import ReportRetry, IncompleteReport
+        a = self.ui
+        a.phone.mode = "background"
+        plan = [("每日任务",("每日必做",)),("商队",("我的商队",))]
+        for error in (IncompleteReport("日常任务已扫描16屏，仍未确认到底，暂停"), ReportRetry("任务面板未就绪"),app.PageLoading("游戏画布未就绪或被遮挡，等待页面就绪")):
+            with patch("extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error) as step, \
+                    patch.object(a,"restore_map") as restore,patch("web_ready.wait_ready") as wait, \
+                    patch.object(a,"caravan_step") as caravan:
+                a.execute_plan(a.phone,plan,None,0)
+            step.assert_called_once()
+            restore.assert_called_once()
+            caravan.assert_called_once()
+            self.assertEqual(wait.called,isinstance(error,app.PageLoading))
+
+    def test_timeout_after_refresh_only_waits_for_a_verified_map(self):
+        a = self.ui
+        with patch.object(a.stop, "wait", return_value=False), \
+                patch("web_ready.reload_map", side_effect=app.CaptureTimeout()) as reload, \
+                patch("web_ready.wait_ready", side_effect=[app.CaptureTimeout(), True]) as wait:
+            a.restore_map(a.phone, capture_timeout=True)
+        reload.assert_called_once()
+        self.assertEqual(wait.call_count, 2)
+
+    def test_preview_and_login_errors_never_trigger_a_refresh(self):
+        a = self.ui
+        a.phone.mode = "background"
+        plan = [("每日任务",("每日必做",)),("商队",("我的商队",))]
+        for dry, error in ((True,app.CaptureTimeout()), (False,app.LoginRequired()),
+                           (False,app.PageLoading("页面被遮挡"))):
+            with patch("extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error), \
+                    patch.object(a,"restore_map") as restore, self.assertRaises(type(error)):
+                a.execute_plan(a.phone,plan,None,0,dry=dry)
+            restore.assert_not_called()
 
     def test_failed_daily_checks_map_and_still_reaches_beacon(self):
         from daily import Pause
@@ -231,7 +474,7 @@ class Workflow(unittest.TestCase):
         a.task()["speed_reserve"] = 200
         a.show()
         field = a.fields["speed_reserve"]
-        self.assertEqual(field.get(), "500")
+        self.assertEqual(field.get(), "3100")
         field.delete(0, "end")
         field.insert(0, "499")
         with self.assertRaisesRegex(ValueError, "500"):
@@ -254,14 +497,14 @@ class Workflow(unittest.TestCase):
         a = self.ui
         self.choose("烽火台","任务奏报")
         a.build_refill.invoke()
-        for key, value in [("keep","137"),("speed_reserve","1500")]:
+        for key, value in [("keep","137"),("speed_reserve","4000")]:
             a.fields[key].delete(0, "end")
             a.fields[key].insert(0, value)
         snapshots = []
         def capture(*args, **kwargs):
             snapshots.append(current_rules())
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
-                patch("app.Daily"), patch("beacon.run_beacon", side_effect=capture), \
+                patch("plan_executor.Daily"), patch("beacon.run_beacon", side_effect=capture), \
                 patch("beacon.leave_board"), patch("runner._wait_between_reports",return_value=True), \
                 patch("runner.cycle", side_effect=capture):
             a.run(False)
@@ -269,14 +512,14 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(snapshots), 2)
         self.assertIs(snapshots[0], snapshots[1])
         self.assertEqual(snapshots[0].stamina_reserve, 137)
-        self.assertEqual(snapshots[0].build_speed_reserve_minutes, 1500)
+        self.assertEqual(snapshots[0].build_speed_reserve_minutes, 4000)
         self.assertFalse(snapshots[0].build_refill)
 
     def test_report_uses_one_session_timer_and_none_for_preview(self):
         a = self.ui
         self.choose("任务奏报")
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
-                patch("app.run_report"), patch("app.threading.Timer") as timer:
+                patch("plan_executor.run_report"), patch("app.threading.Timer") as timer:
             a.run(True)
             self.wait()
             timer.assert_not_called()
@@ -286,17 +529,76 @@ class Workflow(unittest.TestCase):
             timer.return_value.start.assert_called_once()
             timer.return_value.cancel.assert_called_once()
 
+    def test_caravan_lead_saved_and_used_in_standalone_and_combined_runs(self):
+        from gameplay import current_rules
+        from caravan_levels import qualifies
+        a = self.ui
+        board = a.board
+        self.assertEqual(board.caravan_lead.get(), "5")
+        self.assertEqual(board.loot_selection(), ["传奇", "史诗"])
+        board.loot_checks["普通"].invoke()
+        self.assertEqual(app.App(self.win).board.loot_selection(), ["传奇", "史诗", "普通"])
+        board.lead_input.delete(0, "end")
+        board.lead_input.insert(0, "3")
+        self.assertEqual(app.App(self.win).board.caravan_lead.get(), "3")
+        self.choose("商队")
+        seen = []
+        def capture(*args, **kwargs):
+            self.assertEqual(current_rules().caravan_loot_qualities, ("传奇", "史诗", "普通"))
+            seen.append((current_rules().caravan_min_level_lead, qualifies([48,45,45,45,45], [45]*5)))
+        with patch("app.messagebox.askyesno",return_value=True) as ask, \
+                patch("app.vision.preflight"), patch.object(a,"execute_plan",side_effect=capture):
+            a.run(False)
+            self.wait()
+            self.assertIn("领先至少 3 级", ask.call_args.args[1])
+            self.choose(*app.TASK_OPTIONS)
+            board.caravan_lead.set("8")
+            a.run(False)
+            self.wait()
+            self.assertIn("领先至少 8 级", ask.call_args.args[1])
+        self.assertEqual(seen, [(3, True), (8, False)])
+        self.assertEqual(app.App(self.win).board.caravan_lead.get(), "8")
+
+    def test_invalid_or_disabled_caravan_lead(self):
+        a = self.ui
+        self.choose("商队")
+        a.board.caravan_lead.set("6")
+        for raw in ("", "-1", "0", "491", "3.5", "abc"):
+            a.board.caravan_lead.set(raw)
+            with self.assertRaisesRegex(ValueError, "商队"):
+                a.run(False)
+        self.assertEqual(app.App(self.win).board.caravan_lead.get(), "6")
+        a.board.options["商队"]["他人商队"].invoke()
+        self.assertTrue(a.board.lead_input.instate(["disabled"]))
+        a.board.options["商队"]["他人商队"].invoke()
+        a.board.lock(True)
+        self.assertTrue(a.board.lead_input.instate(["disabled"]))
+        a.board.lock(False)
+        self.assertTrue(a.board.lead_input.instate(["!disabled"]))
+
+    def test_empty_caravan_field_does_not_block_other_tasks(self):
+        a = self.ui
+        self.choose("商队")
+        a.board.lead_input.delete(0, "end")
+        a.board.options["商队"]["他人商队"].invoke()
+        with patch.object(a, "execute_plan") as execute:
+            a.run(True)
+            self.wait()
+            execute.assert_called_once()
+
     def test_caravan_standalone_is_read_only_until_confirmed(self):
         a = self.ui
         self.choose("商队")
-        with patch("app.Daily") as daily, \
-                patch("caravan.run_caravan") as run, patch("app.run_report") as report, \
+        with patch("plan_executor.Daily") as daily, \
+                patch("caravan.run_caravan") as run, patch("plan_executor.run_report") as report, \
                 patch("app.messagebox.askyesno", return_value=False) as confirm:
             a.inspect()
             self.wait()
             confirm.assert_not_called()
             a.run(False)
-            self.assertIn("200000", confirm.call_args.args[1])
+            self.assertIn("领先至少 5 级才掠夺，不比较战力", confirm.call_args.args[1])
+            self.assertIn("只用现有库存送 1 份，不购买、不补票、不换车",confirm.call_args.args[1])
+            self.assertNotIn("200000", confirm.call_args.args[1])
             self.assertEqual(run.call_count, 1)
             confirm.return_value = True
             a.run(False)
@@ -311,7 +613,7 @@ class Workflow(unittest.TestCase):
         calls = []
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
                 patch.object(a, "caravan_step") as cart, patch.object(a, "beacon_step") as beacon, \
-                patch("app.run_report") as report,patch("runner._wait_between_reports",return_value=True), \
+                patch("plan_executor.run_report") as report,patch("runner._wait_between_reports",return_value=True), \
                 patch("runner.cycle",side_effect=lambda tasks,browser,*args:calls.append(("奏报",browser,args[-1]))):
             cart.side_effect = lambda browser, dry, items: calls.append(("商队", browser, dry))
             beacon.side_effect = lambda browser, dry, **kw: calls.append(("烽火台", browser, dry))
@@ -337,16 +639,16 @@ class Workflow(unittest.TestCase):
         a.show()
         self.assertTrue(a.scan_button.instate(["disabled"]))
         beacon = MagicMock()
-        with patch.dict("sys.modules", beacon=beacon), patch("app.Reader") as reader, \
-                patch("app.Daily") as daily, patch("app.execute_daily") as daily_run, \
-                patch("app.run_report") as raid, patch("app.messagebox.askyesno") as confirm:
+        with patch.dict("sys.modules", beacon=beacon), patch("plan_executor.Reader") as reader, \
+                patch("plan_executor.Daily") as daily, patch("plan_executor.execute_daily") as daily_run, \
+                patch("plan_executor.run_report") as raid, patch("app.messagebox.askyesno") as confirm:
             a.inspect()
             self.wait()
             a.run(False)
             self.wait()
             self.assertEqual(beacon.run_beacon.call_args_list,
                              [call(daily.return_value, True), call(daily.return_value, False)])
-            daily.assert_called_with(a.phone, reader.return_value, stop=a.stop, log=a.events.put)
+            daily.assert_called_with(a.phone, reader.return_value, directory=app.root / "daily", stop=a.stop, log=a.events.put)
             self.assertEqual(daily.return_value.db.close.call_count, 2)
             self.assertEqual(reader.return_value.close.call_count, 2)
             daily_run.assert_not_called()
@@ -366,17 +668,20 @@ class Workflow(unittest.TestCase):
         self.assertIn("执行任务需要选择「可视网页」", a.log.get("1.0", "end"))
         a.target.current(3)
         beacon = MagicMock()
+        entered = threading.Event()
         def wait_for_stop(daily, preview):
+            entered.set()
             if a.stop.wait(2):
                 raise InterruptedError
         beacon.run_beacon.side_effect = wait_for_stop
-        with patch("app.messagebox.askyesno",return_value=True), patch.dict("sys.modules", beacon=beacon), patch("app.Reader"), \
-                patch("app.Daily"), patch("subprocess.Popen"):
+        with patch("app.messagebox.askyesno",return_value=True), patch.dict("sys.modules", beacon=beacon), patch("plan_executor.Reader"), \
+                patch("plan_executor.Daily"), patch("subprocess.Popen"):
             a.run(False)
             self.assertTrue(a.running)
             self.assertTrue(all(c.instate(["disabled"]) for c in a.board.checks.values()))
             with self.assertRaisesRegex(RuntimeError, "执行"):
                 a.run(False)
+            self.assertTrue(entered.wait(2), "烽火台尚未进入执行阶段")
             a.stop_all()
             self.wait()
             beacon.run_beacon.assert_called_once()
@@ -398,7 +703,7 @@ class Workflow(unittest.TestCase):
                 stop.set()
             return False
 
-        with patch("app.Daily") as daily, patch("beacon.run_beacon") as board, \
+        with patch("plan_executor.Daily") as daily, patch("beacon.run_beacon") as board, \
                 patch("beacon.leave_board") as leave, patch("runner.cycle", side_effect=cycle), \
                 patch("app.messagebox.askyesno", return_value=True):
             board.side_effect = lambda d, preview: calls.append("board")
@@ -413,10 +718,11 @@ class Workflow(unittest.TestCase):
         self.enterContext(patch("app.vision.preflight"))
         a = self.ui
         self.choose("烽火台","任务奏报")
-        with patch("app.Daily"), patch("beacon.run_beacon") as board, \
-                patch("beacon.leave_board") as leave, patch("app.run_report") as report, \
+        with patch("plan_executor.Daily"), patch("beacon.run_beacon") as board, \
+                patch("beacon.leave_board") as leave, patch("plan_executor.run_report") as report, \
                 patch("app.messagebox.askyesno", return_value=False) as confirm:
             a.run(False)
+            self.assertIn("今日不再提示",confirm.call_args.args[1])
             board.assert_not_called()
             a.run(True)
             self.wait()
@@ -448,13 +754,12 @@ class Workflow(unittest.TestCase):
         a = self.ui
         a.show()
         self.choose("任务奏报")
-        a.formation.current(1)
         a.interval.set("0")
         a.run(True)
         self.wait()
         a.phone.click.assert_not_called()
         self.assertTrue(cycle.call_args.args[-1])
-        self.assertTrue(cycle.call_args.args[0][0]["initial_formation"])
+        self.assertTrue(cycle.call_args.args[0][0]["raid3"])
         cycle.side_effect = lambda *args: a.stop.set()
         a.run(False)
         self.wait()

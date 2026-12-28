@@ -1,12 +1,17 @@
 """Offline regression using local calibration screenshots. No browser or live actions."""
 import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+from pathlib import Path
+import cv2
 from unittest.mock import patch
 from run_daily import Daily, Reader, run, Pause
+from browser_connection import BrowserConnection
 from contextlib import closing
 import numpy as np
 
 
-class Replay:
+class TemplateReplay:
     def __init__(self, states):
         self.states = iter(states)
         self.current = next(self.states)
@@ -27,6 +32,31 @@ class Replay:
         print(self.current,"click",x-484,y-182)
         self.advance()
 
+
+class ViewportReplay(TemplateReplay):
+    """Use real PNG decode, crop and OCR on alternating normal and maximized tabs."""
+    mode = "background"
+
+    def screen(self, *, game_only=False):
+        large = self.current % 2
+        x,y,w,h = (1340,35,705,1253) if large else (360,60,474,843)
+        size = (2300,1350) if large else (1200,945)
+        tab = np.zeros((size[1],size[0],3),np.uint8)
+        tab[y:y+h,x:x+w] = cv2.resize(d.refs[self.current],(w,h))
+        conn = BrowserConnection.__new__(BrowserConnection)
+        conn.mode = self.mode
+        conn.directory = TemporaryDirectory()
+        with conn.directory as directory:
+            def screen_request(command, *, path):
+                assert command == "screen" and Path(path).parent == Path(directory)
+                cv2.imencode(".png",tab)[1].tofile(path)
+                return dict(game=True,surface=list(size),x=x,y=y,width=w,height=h,
+                            backing=[w,h],targetHeight=1920 if large else 1280)
+            conn.request = screen_request
+            return conn.screen(game_only=game_only)
+
+
+Replay = ViewportReplay if "--viewport" in sys.argv else TemplateReplay
 
 with closing(Reader()) as reader, patch("daily.time.sleep"), patch(
         "daily.sqlite3.connect",return_value=sqlite3.connect(":memory:",isolation_level=None)):

@@ -5,7 +5,9 @@ import cv2
 
 from beacon import locate, map_kind, reward_continue, wait_for
 from daily import check
-from home_actions import daily_entry, gift_result
+from frame_diagnostics import failure
+from gameplay import current_rules
+from home_actions import chat_back, daily_entry, gift_result
 from quest import control, match_icon, reference, welcome
 from town_queue import queue_map
 from web_ready import wait_ready
@@ -17,11 +19,19 @@ def treasure_entry(im):
     point = match_icon(im[290:687,:72],reference("daily/15")[546:602,11:52],.83,(1,.97,1.03))
     if point:
         return point[0],point[1]+290
+    # A red notification badge hides the top right of the icon. Require
+    # the uncovered lens, map and caption together on an undimmed HUD.
+    tile = reference("daily/15")[546:601,11:41]
+    area = im[290:687,:72]
+    _,score,_,(x,y) = cv2.minMaxLoc(cv2.matchTemplate(area,tile,cv2.TM_CCOEFF_NORMED))
+    if score >= .89 and cv2.absdiff(area[y:y+55,x:x+30],tile).mean() < 28:
+        return x+20,y+317
+    return locate(im, "home_treasure", (0, 290, 72, 687), .89)
 
 
 def _tab(lines, name):
     points = [(x,y) for text,x,y in lines if text == name and 28 <= x <= 448
-              and (60 <= y <= 185 or 680 <= y <= 793)]
+              and (680 <= y <= 793 or (name != "同盟商队" and 60 <= y <= 185))]
     if len(points) == 1:
         return points[0]
 
@@ -62,21 +72,41 @@ def _visit(d, name, valid):
 
     def read(im):
         lines = d.reader.labels(im)
-        if (name == "同盟商队" and not _tab(lines,name)
-                and d.reader.read(im,(307,710,138,57),4) == name):
-            lines = [*lines,(name,375,738)]
+        if (name == "同盟商队"
+                and sum(d.reader.read(im,(307,710,138,57),s) == name for s in (4,3,5)) >= 2):
+            # A full-frame OCR box may span two adjacent tabs. Use the
+            # same independently read right-tab centre on both frames.
+            lines = [(t,x,y) for t,x,y in lines if t != name or y < 680]
+            lines.append((name,375,738))
         if valid(im,lines) and not _danger(lines):
             return lines
         return []
     first = _tab(read(d.last),name)
-    if not first or _tab(read(d.frame(.4)),name) != first:
-        d.report(name,"· 未核实标签，跳过")
+    if not first:
+        first = _tab(read(d.frame(.45)),name)
+    second = _tab(read(d.frame(.4)),name) if first else None
+    if not first or not second or max(abs(a-b) for a,b in zip(first,second)) > 3:
+        failure(d.report,name,d.last,"未核实标签，跳过")
         return
     d.tap(*first,1.5)
     lines = read(d.last)
     point = _claim(d.last,lines,name)
+    if not point and name == "同盟商队":
+        for _ in range(2):
+            lines = read(d.frame(.45))
+            point = _claim(d.last,lines,name)
+            if point:
+                break
     if not point:
-        d.report(name,"· 已检查，未核实同一行的免费奖励")
+        if (name == "同盟商队" and _tab(lines,name)
+                and all(d.reader.read(d.last,(190,98,95,37),s) in ("暂未配置","暫未配置") for s in (3,4))):
+            d.report("同盟商队 · 暂未配置，暂无免费奖励")
+            return
+        if name == "同盟商队" and lines and current_rules().alliance_cart_board:
+            from alliance_board import board
+            board(d, lines)
+            return
+        failure(d.report, name, d.last, "已检查，未核实同一行的免费奖励")
         return
     current = d.frame(.4)
     if _claim(current,read(current),name) != point:
@@ -133,7 +163,9 @@ def leave_treasure_board(d):
 
 
 def prepare_start(d):
-    """An earlier dispatch sheet can obstruct any first task, including daily."""
+    """Leave known panels before the first task, including an interrupted search."""
+    from alliance_daily import leave_alliance
+    from quest import ReportRetry, dismiss_search, search_button
     from treasure import panel
     wait_ready(d.browser, d.frame, lambda im: True, d.stop, d.log)
     # The first capture may be a transition. Never make a single missed OCR
@@ -141,11 +173,37 @@ def prepare_start(d):
     for attempt in range(5):
         if attempt:
             d.frame(.45)
+        if (point := search_button(d.last)) and 610 <= point[1] <= 668 and 218 <= point[0] <= 256:
+            current = search_button(d.frame(.35))
+            if not current or max(abs(a-b) for a,b in zip(point,current)) > 3:
+                continue
+            try:
+                dismiss_search(d.last, d.tap)
+            except ReportRetry:
+                from web_ready import reload_map
+                d.report("主页 · 搜索面板没有可核实的空白处，刷新原页返回地图")
+                reload_map(d.browser, d.frame, lambda im: queue_map(im) or welcome(im), d.stop, d.log)
+                return
+            wait_for(d, queue_map, "搜索面板尚未关闭，不重复点击")
+            d.report("主页 · 已收起上次的搜索面板，按执行顺序开始")
+            return
+        if point := chat_back(d.last):
+            current = chat_back(d.frame(.35))
+            if not current or max(abs(a-b) for a,b in zip(point,current)) > 3:
+                continue
+            d.report("主页 · 已确认聊天页，点击左下角返回")
+            d.tap(*current, 1)
+            wait_for(d, lambda im: queue_map(im) or welcome(im) or gift_result(im),
+                     "聊天页返回后尚未确认地图，未重复点击")
+            return
         if leave_dispatch_sheet(d):
             wait_for(d, lambda im: queue_map(im) or panel(d.reader, im),
                      "寻宝 · 等待派将页返回地图或藏宝阁")
             break
         if queue_map(d.last) or welcome(d.last) or gift_result(d.last):
+            return
+        if leave_alliance(d):
+            d.report("同盟 · 已退出上次的同盟页面，按执行顺序开始")
             return
         if panel(d.reader, d.last):
             break
@@ -183,9 +241,14 @@ def run_treasure(d, preview, selected):
     leave_dispatch_sheet(d)
     daily_entry(d)
     if map_kind(d.last):
-        entry = treasure_entry(d.last)
-        if not entry or treasure_entry(d.frame(.45)) != entry:
-            d.report("寻宝 · 未核实地图左侧寻宝入口，跳过")
+        from sampling import observe
+        location = map_kind(d.last)
+        result = observe(d.frame,lambda im: treasure_entry(im) if map_kind(im) == location else None,
+                         initial=d.last, attempts=5, interval=.45, stop=d.stop,
+                         same=lambda a,b: max(abs(x-y) for x,y in zip(a,b)) <= 2)
+        entry = result.value
+        if not entry:
+            failure(d.report,"寻宝",d.last,"未核实地图左侧寻宝入口，跳过",result.history,result.elapsed_ms)
             return
         d.tap(*entry,2)
         if welcome(d.last) and welcome(d.frame(.35)):
@@ -199,7 +262,10 @@ def run_treasure(d, preview, selected):
             if treasure_entry(d.last) == entry and treasure_entry(d.frame(.6)) == entry:
                 d.report("寻宝 · 仍在原地图，重试一次寻宝入口")
                 d.tap(*entry,2)
-            wait_for(d,opened,"寻宝 · 打开后未确认藏宝阁，跳过本轮")
+            if wait_for(d,opened,attempts=9) is None:
+                from daily import Pause
+                failure(d.report,"寻宝",d.last,"打开后未确认藏宝阁标题、双标签及返回按钮")
+                raise Pause("未确认藏宝阁，恢复地图")
     if panel(d.reader,d.last):
         for name in selected:
             visit(d,name)

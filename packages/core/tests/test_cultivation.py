@@ -9,7 +9,7 @@ from cultivation import Preferences, load_preferences
 
 class CultivationTests(unittest.TestCase):
     def setUp(self):
-        self.prefs = Preferences(("貂蝉", "赵云", "吕布"), True, True, True)
+        self.prefs = Preferences(("貂蝉", "赵云", "吕布"), True, True)
 
     def test_order_preserved_and_snapshot_immutable(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "cultivation.json"
@@ -17,7 +17,7 @@ class CultivationTests(unittest.TestCase):
         loaded = load_preferences(path)
         self.assertEqual(loaded, self.prefs)
         self.assertIn("貂蝉 → 赵云 → 吕布", loaded.summary())
-        self.assertIn("尚未自动执行", loaded.summary())
+        self.assertIn("指引任务", loaded.summary())
         with self.assertRaises(FrozenInstanceError):
             loaded.priority = ()
 
@@ -56,12 +56,7 @@ class CultivationTests(unittest.TestCase):
             self.assertEqual(self.prefs.shards_needed(**(args | changes)), 0)
         self.assertEqual(replace(self.prefs, allow_universal_shards=False).shards_needed(**args), 0)
 
-    def test_recommendation_never_overrides_resource_filter(self):
-        rank = self.prefs.donation_priority
-        for resource in ("食物", "木材", "煤", "铁"):
-            self.assertLess(rank(resource, recommended=True), rank(resource, recommended=False))
-        for resource in ("元宝", "", None):
-            self.assertIsNone(rank(resource, recommended=True))
-        self.assertIsNone(rank("食物", recommended=None))
-        off = replace(self.prefs, prefer_recommended_donations=False)
-        self.assertEqual(off.donation_priority("木材", recommended=False), 0)
+    def test_legacy_donation_switch_no_longer_sets_order(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "cultivation.json"
+        path.write_text(json.dumps(asdict(self.prefs) | {"prefer_recommended_donations": True}))
+        self.assertEqual(load_preferences(path), self.prefs)

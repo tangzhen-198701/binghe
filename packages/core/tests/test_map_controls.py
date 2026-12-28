@@ -9,6 +9,16 @@ from quest import reference
 
 
 class MapControlsTest(unittest.TestCase):
+    def test_world_distance_badge_over_tower_requires_lit_base_and_badge(self):
+        frame = reference("raid34").copy()
+        cv2.circle(frame, (405, 777), 23, (255, 255, 255), -1)
+        cv2.circle(frame, (405, 777), 20, (63, 104, 165), -1)
+        cv2.putText(frame, "16", (395, 780), cv2.FONT_HERSHEY_SIMPLEX, .5, (255,255,255), 2)
+        self.assertEqual(town_point(frame), (410, 820))
+        self.assertIsNone(town_point(frame // 2))
+        frame[802:838, 384:436] = 0
+        self.assertIsNone(town_point(frame))
+
     def test_region_map_has_a_different_tower_and_no_report(self):
         # The regional map's tower is higher and the caption differs from raid34.
         source = Path(__file__).resolve().parents[1] / "beacon_assets" / "region_town.png"

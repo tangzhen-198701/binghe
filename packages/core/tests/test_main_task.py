@@ -1,5 +1,6 @@
 import unittest
 from threading import Event
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -10,6 +11,12 @@ from quest import reference
 
 
 class MainTests(unittest.TestCase):
+    def setUp(self):
+        # Keep old sample inventories under a custom 500-minute policy.
+        from dataclasses import replace
+        from gameplay import current_rules, rule_session
+        self.enterContext(rule_session(replace(current_rules(),build_speed_reserve_minutes=500)))
+
     def test_objectives(self):
         self.assertEqual(objective("讨伐通过35一10关349/350"), "讨伐")
         self.assertEqual(objective("将5名武将提升至60级"), "武将")
@@ -45,24 +52,103 @@ class MainTests(unittest.TestCase):
     def test_disabled_button(self):
         self.assertFalse(enabled(reference("main_disabled"),(20,20)))
 
+    def test_power_integer_requires_compact_glyphs_and_unit(self):
+        from main_task import power
+        im = np.zeros((50,180,3),np.uint8)
+        read = Mock()
+        read.read.return_value = "249万"
+        for x in (20,30,41):
+            im[23:36,x:x+8] = 255
+        im[22:38,53:69] = 255
+        self.assertEqual(power(read,im,(83,30),False),2490000)
+        im[23:36,20:28] = 0
+        im[23:36,13:21] = 255
+        self.assertIsNone(power(read,im,(83,30),False))
+
     def test_power(self):
         self.assertTrue(allowed(2274000,2392000))
-        self.assertFalse(allowed(2192000,2392000))
+        self.assertTrue(allowed(2192000,2392000))
+        self.assertFalse(allowed(2191999,2392000))
         self.assertFalse(allowed(None,2392000))
 
     def test_campaign_guard(self):
         for readings,starts in [([(2274000,2392000)]*2,True),
                                 ([(2100000,2392000)]*2,False),
                                 ([(2274000,2392000),(2274000,2592000)],False)]:
-            frames = iter(["chest fight","reward claim","next","fight","start","start","next"])
+            frames = iter(["chest fight"]*4+["reward claim"]*2+["next"]*2+["fight"]*3+["start","start","next"])
             tap = Mock()
             task = MainTask(Mock(),lambda: next(frames),tap,Event(),Mock(),300,Mock())
             def find(im,key):
                 return (key,0) if key in im.split() else None
-            with patch("main_task.icon",side_effect=find), patch("main_task.powers",side_effect=readings):
+            with patch("main_task.icon",side_effect=find), patch("poll_campaign.formation",side_effect=[(None,*p,("start",0)) for p in readings]), \
+                    patch("poll_campaign.stage",return_value=None), patch("poll_campaign.page", return_value=("关卡",(243,811),(65,803))), \
+                    patch("poll_campaign.reward_action",side_effect=lambda reader,im: ("继续",("next",0)) if im=="next" else None), \
+                    patch("poll_campaign.chest",side_effect=lambda im:find(im,"chest")), \
+                    patch("poll_campaign.reward_panel",return_value=("领取",("claim",0))), \
+                    patch("poll_campaign.chapter_prize",return_value=None):
                 task.campaign()
             self.assertEqual([c.args[0] for c in tap.call_args_list],
                              ["chest","claim","next","fight"] + (["start","next"] if starts else []))
+
+    def test_report_hub_claim_before_entering_chapter_once(self):
+        hub = ("南征北战",(230,706),(66,809))
+        chapter = ("关卡",(238,810),(66,809))
+        task = MainTask(Mock(),lambda:"hub",Mock(),Event(),Mock(),300,Mock())
+        with patch("poll_campaign.arrival",side_effect=[hub,chapter]), \
+                patch("poll_campaign.chest",return_value=(332,671)) as chest, \
+                patch("poll_campaign.page",return_value=hub), \
+                patch("poll_campaign.reward_panel",return_value=("领取",(237,593))), \
+                patch("poll_campaign.reward_action",return_value=("继续",(237,786))), \
+                patch("main_task.icon",return_value=None):
+            task.campaign()
+        self.assertEqual([c.args[:2] for c in task.tap.call_args_list],[(332,671),(237,593),(237,786),(230,706)])
+        self.assertEqual(chest.call_count,2)
+
+    def test_chapter_to_unrated_formation(self):
+        tap = Mock()
+        task = MainTask(Mock(),lambda: "next",tap,Event(),Mock(),300,Mock())
+        task.policy = replace(task.policy, campaign_start_unrated=True)
+        with patch("poll_campaign.chest",return_value=None), patch("poll_campaign.arrival",side_effect=[("章节完成",(240,800)),("配阵",(335,810))]), \
+                patch("poll_campaign.formation",return_value=(None,None,None,(335,810))), \
+                patch("main_task.icon",return_value=(239,799)):
+            task.campaign()
+        self.assertEqual([c.args[:2] for c in tap.call_args_list],[(240,800),(335,810),(239,799)])
+
+    def campaign_result(self, labels, clock, *, linger=True):
+        stop = Mock()
+        stop.wait.return_value = stop.is_set.return_value = False
+        reader = Mock()
+        reader.labels.return_value = labels
+        reader.read.side_effect = lambda im, box, scale: (
+            "返回" if box[0] < 180 and any("返回" in t for t,_,_ in labels) else "重新开始")
+        image = np.zeros((846,476,3),np.uint8)
+        image[618:672,16:226] = image[618:672,249:459] = (216,156,45)
+        task = MainTask(reader,lambda:image,Mock(),stop,Mock(),300,lambda im:False,Mock())
+        if not linger:
+            task.tap.side_effect = lambda x,y,delay: labels.clear() if x == 121 else None
+        with patch("poll_campaign.arrival",return_value=("关卡",(238,810))), patch("poll_campaign.stage",return_value=None), \
+                patch("main_task.icon",side_effect=lambda im,key:(238,810) if key=="fight" and not task.tap.called else None), \
+                patch("poll_campaign.formation",return_value=(None,2625000,2625000,(335,810))), \
+                patch("main_task.time.monotonic",side_effect=clock):
+            task.campaign()
+        return task
+
+    def test_report_loss_returns_once_even_if_screen_lingers(self):
+        for labels in ([("返回",121,645),("重新开始",354,645)],
+                       [("返回重新开始",238,645),("点击任意位置退出",238,816)]):
+            task = self.campaign_result(labels,[0,1,121])
+            self.assertEqual([c.args[:2] for c in task.tap.call_args_list],[(238,810),(335,810),(121,645)])
+            task.recover_map.assert_called_once_with(wait_queue=False)
+
+    def test_report_loss_exits_normally_without_refresh(self):
+        task = self.campaign_result([("返回",121,645),("重新开始",354,645)],[0,1],linger=False)
+        self.assertEqual([c.args[:2] for c in task.tap.call_args_list],[(238,810),(335,810),(121,645)])
+        task.recover_map.assert_not_called()
+
+    def test_unknown_campaign_result_recovers_without_restart(self):
+        task = self.campaign_result([("重新开始",354,645)],[0,1,120])
+        self.assertEqual([c.args[:2] for c in task.tap.call_args_list],[(238,810),(335,810)])
+        task.recover_map.assert_called_once_with(wait_queue=False)
 
     def build_frame(self, *keys):
         image = np.zeros((846,476,3),np.uint8)
@@ -145,6 +231,27 @@ class MainTests(unittest.TestCase):
         screen[300:356,34:85] = 0
         self.assertIsNone(building_icon(screen,"speed"))
 
+    def test_same_build_once_per_round(self):
+        from daily import gather_round
+        image = np.full((846,476,3),220,np.uint8)
+        image[184:219,310:406] = reference("main_go")
+        reader,stop,tap = Mock(),Mock(),Mock()
+        stop.is_set.return_value = False
+        reader.labels.return_value = [("主线任务",200,120),("支线任务",210,260)]
+        reader.read.return_value = "仓库等级达到22级21/22"
+        def attempt():
+            task = MainTask(reader,lambda:image,tap,stop,Mock(),300,Mock())
+            task.build,task.leave = Mock(return_value=None),Mock()
+            return task.attempt(image)
+        with gather_round():
+            self.assertTrue(attempt())
+            self.assertFalse(attempt())
+            reader.read.return_value = "仓库等级达到23级22/23"
+            self.assertTrue(attempt())
+        with gather_round():
+            self.assertTrue(attempt())
+        self.assertEqual(tap.call_count,3)
+
     def test_reopen_report_once_then_scan_other_tasks(self):
         from quest import read_task
         reader, tap, phone = Mock(), Mock(), Mock()
@@ -197,7 +304,7 @@ class MainTests(unittest.TestCase):
         stock.append(Item("build",60,1,None))
         self.assertEqual(plan(stock,233,200),[("build",60,1),("build",1,173)])
 
-    def test_recheck_allows_universal_change_with_no_double_use(self):
+    def test_recheck_rejects_universal_inventory_change(self):
         reader,tap = Mock(),Mock()
         reader.labels.return_value = []
         reader.read.side_effect = lambda im,box,s: "01:00:00" if box[2]==74 else "01:00:28"
@@ -209,7 +316,7 @@ class MainTests(unittest.TestCase):
         both = special + [Item("all",60,80,(363,346))]
         with patch("speedups.inventory",side_effect=[both,both,[]]+[special]*6):
             task.build()
-        tap.assert_called_once_with(241,624,1)
+        tap.assert_not_called()
 
     def test_hour_then_minute_selection_stops_below_one_minute(self):
         panel = self.build_frame("title","use","gold","one","total","corner")
@@ -254,7 +361,7 @@ class MainTests(unittest.TestCase):
         closed = np.zeros_like(panel)
         frames = iter([panel]*2+[batch]*4+[closed]*3)
         hour = Item("build",60,1,(158,346))
-        minute = Item("build",1,632,(158,346))
+        minute = Item("build",1,633,(158,346))
         stock = [minute._replace(point=(56,346)),hour]
         reader,tap,stop = Mock(),Mock(),Mock()
         reader.labels.return_value = []
@@ -265,6 +372,21 @@ class MainTests(unittest.TestCase):
                 "main_task.build_timer",side_effect=[11535,11534,None,11534,7932,7931]):
             task.build()
         self.assertEqual([c.args for c in tap.call_args_list],[(241,624,1)]*2)
+
+    def test_slider_single_digit_still_requires_matching_duration(self):
+        from main_task import selected_count
+        from speedups import examples
+        image = np.zeros((846,476,3),np.uint8)
+        three = next(mask for digit,mask in examples() if digit == "3")
+        image[547:563,378:390] = (three[:,:,None]>.5)*255
+        reader = Mock()
+        for duration,limit,result in [("03:00:00",3,3),("02:00:00",3,None),("03:00:00",2,None)]:
+            for labels in ((), (("建造加速",230,206),)):
+                reader.read.side_effect = ["",duration]*2
+                self.assertEqual(selected_count(reader,image,(241,624),60,limit,labels=labels),result)
+        image[550:560,366:371] = 255
+        reader.read.side_effect = [""]
+        self.assertIsNone(selected_count(reader,image,(241,624),60,3))
 
     def test_batch_rejects_excess_or_inconsistent_duration(self):
         from main_task import selected_count
@@ -296,13 +418,13 @@ class MainTests(unittest.TestCase):
         reader.read.side_effect = ["01:53:12"]+[""]*4+["01:53:42"]*4
         self.assertIsNone(build_timer(reader,image,(230,206)))
 
-    def test_total_excludes_free_tail_and_respects_reserve(self):
+    def test_budget_includes_free_tail_before_any_charge(self):
         panel = self.build_frame("title","use","gold","total","corner")
         panel[538:573,305:340] = 160  # disabled plus, maximum selected
         free = self.build_frame("progress")
         free[585:635,145:275] = (40,190,240)
         # Even a personal reserve of 200 cannot lower the 500-minute floor.
-        for stock,expected in ((593,[(241,624,1),(210,610,2)]),(592,[])):
+        for stock,expected in ((606,[(241,624,1),(210,610,2)]),(605,[])):
             with self.subTest(stock=stock):
                 reader,tap,stop = Mock(),Mock(),Mock()
                 stop.wait.return_value = stop.is_set.return_value = False
@@ -318,10 +440,19 @@ class MainTests(unittest.TestCase):
                 self.assertEqual([c.args for c in tap.call_args_list],expected)
 
     def test_free_first_without_inventory_and_never_with_price(self):
+        free = self.build_frame("title")
+        free[575:630,153:323] = (25,185,52)
+        reader,tap = Mock(),Mock()
+        reader.labels.return_value = [("免費",238,602)]
+        reader.read.return_value = "免费"
+        task = MainTask(reader,lambda:free,tap,Event(),Mock(),3100,Mock())
+        with patch("speedups.inventory",side_effect=AssertionError):
+            task.build()
+        tap.assert_called_once_with(238,602,2)
         panel = self.build_frame("title","use","gold","total","corner")
         from main_task import building_icon
         x,y = building_icon(panel,"gold")
-        for detail,allowed in [("立刻完成免费",True),("立刻完成1675",False),("免费礼包",False)]:
+        for detail in ("立刻完成免费","立刻完成1675","免费礼包"):
             with self.subTest(detail=detail):
                 reader,tap = Mock(),Mock()
                 reader.labels.return_value = [("免费",x,y+20)]
@@ -329,10 +460,7 @@ class MainTests(unittest.TestCase):
                 task = MainTask(reader,lambda:panel,tap,Event(),Mock(),200,Mock())
                 with patch("speedups.inventory",return_value=[Item("all",1,999,(158,346))]):
                     task.build()
-                if allowed:
-                    tap.assert_called_once_with(x,y+11,2)
-                else:
-                    tap.assert_not_called()
+                tap.assert_not_called()
 
     def test_no_extra_batch_after_maximum_even_if_unchanged_panel(self):
         panel = self.build_frame("title","use","gold","total","corner")
@@ -349,13 +477,13 @@ class MainTests(unittest.TestCase):
             task.build()
         tap.assert_called_once_with(241,624,1)
 
-    def test_tight_hour_budget_checks_minute_quote_before_use(self):
+    def test_tight_hour_budget_skips_before_selection(self):
         panel = self.build_frame("title","use","gold","one","total","corner")
         minute = self.build_frame("title","use","gold","total","corner")
         minute[299:392,9:103] = panel[299:392,111:205]
         minute[299:392,111:205] = 0
         minute[538:573,305:340] = 160
-        for n,expected in ((533,[(56,346,.6),(241,624,1)]),(532,[(56,346,.6)])):
+        for n,expected in ((533,[]),(532,[])):
             with self.subTest(inventory=n):
                 items = [Item("build",60,1,(158,346)),Item("build",1,n,(56,346))]
                 reader,tap,stop = Mock(),Mock(),Mock()

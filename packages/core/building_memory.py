@@ -20,6 +20,9 @@ def labels(text):
 
 
 def remember(levels, source, log, path=Path("profiles/buildings.db")):
+    from rotation import account_state
+    if account_state is not None:
+        path = account_state / "buildings.db"
     path.parent.mkdir(exist_ok=True, parents=True)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS observations (seen TEXT, source TEXT, name TEXT, level INTEGER)")
@@ -34,6 +37,17 @@ def remember(levels, source, log, path=Path("profiles/buildings.db")):
                    for k in NAMES[:4] if k not in levels]
         if missing:
             log("建筑待核实 · " + "、".join(missing))
+
+
+def furnace_level():
+    """Read the most recent observation for this account without creating a DB."""
+    from rotation import account_state
+    path = (account_state or Path("profiles")) / "buildings.db"
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT level FROM observations WHERE name='火炉' ORDER BY rowid DESC LIMIT 1").fetchone()
+    return row[0] if row and type(row[0]) is int and 1 <= row[0] <= 99 else None
 
 
 def on_city(reader, image, log, preview=False):

@@ -1,9 +1,8 @@
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
-import { launchOptions, measure } from './web_launch.mjs'
+import { launchDedicated, launchOptions, measure } from './web_launch.mjs'
 import { createInterface } from 'node:readline'
-import { join } from 'node:path'
-import { GameCapture, viewport, canvasPixels, loginFrame } from './web_capture.mjs'
+import { GameCapture, viewport, canvasPixels, loginFrame, liveView, setRenderDensity } from './web_capture.mjs'
 
 const url = 'https://www.wanyiwan.top/game/sgbhsd'
 const capture = new GameCapture()
@@ -11,8 +10,15 @@ let context, page, automated, openedAt, displaySession
 let headlessSession
 let crashed = false
 let lastCommand
+let frameCount = 0, lastLayout = '', resizeCount = 0
 function watchPage(target) {
-  if (headlessSession) target.on('popup', popup => popup.close().catch(() => {}))
+  if (headlessSession) {
+    target.on('popup', popup => popup.close().catch(() => {}))
+    target.on('framenavigated', frame => {
+      // A redirect to sign-in and back invalidates the old input coordinates.
+      if (target === page && frame === target.mainFrame()) capture.ready = false
+    })
+  }
   if (import.meta.main) target.once('close', () => { if (target === page) process.stdin.destroy() })
   target.once('crash', () => {
     if (target !== page) return
@@ -23,24 +29,52 @@ function watchPage(target) {
 }
 
 // Playwright returns bounding boxes relative to the main viewport even in nested frames.
-async function gameSurface() {
+async function gameSurface(allowFit = false) {
+  const view = await liveView(displaySession)
   const candidates = []
+  let rejected, clipped
   for (const frame of page.frames()) {
     for (const node of await frame.locator('canvas').all()) {
       const box = await measure(node)
       if (!box || box.width < 200 || Math.abs(box.width / box.height - 9/16) > .025) continue
-      if (box.x < 0 || box.y < 0 || box.x + box.width > viewport.width + 1 ||
-          box.y + box.height > viewport.height + 1) continue
-      candidates.push({box,node,frame})
+      if (box.x < 0 || box.y < 0 || box.x + box.width > view.viewWidth ||
+          box.y + box.height > view.viewHeight) {
+        rejected = box
+        if (box.x >= 0 && box.y >= 0 && box.height >= 400 &&
+            box.x + box.width <= view.viewWidth && box.y + box.height > view.viewHeight)
+          clipped = box
+        continue
+      }
+      candidates.push({box:{...box,...view},node,frame})
     }
   }
+  // The portal sizes its game from innerHeight, including the horizontal
+  // scrollbar. Reclaim only that space, then measure the entire layout anew.
+  if (!candidates.length && clipped && allowFit && !headlessSession) {
+    const changed = await page.evaluate(({height,bottom}) => {
+      const root = document.documentElement
+      if (root.clientHeight !== height || bottom > innerHeight ||
+          getComputedStyle(root).scrollbarWidth === 'none')
+        return false
+      root.style.setProperty('scrollbar-width','none','important')
+      return root.clientHeight > height
+    }, {height:view.viewHeight,bottom:clipped.y+clipped.height})
+    if (changed) return gameSurface()
+  }
+  if (!candidates.length) console.error(new Date().toISOString(),'定位失败',view,rejected ?? '无匹配画布')
   return candidates.sort((a,b) => b.box.height-a.box.height)[0]
 }
 
 async function gameBox(selected) {
-  const main = await gameSurface()
+  let main
+  try {
+    main = await gameSurface(selected != null && !selected.box)
+  } finally {
+    if (!main) capture.ready = false
+  }
   if (!main) throw Error('未找到游戏画面，等待页面就绪')
   if (selected) {
+    selected.box = main.box
     selected.node = main.node
     selected.frame = main.frame
   }
@@ -77,18 +111,40 @@ async function navigate() {
     if (error.name !== 'TimeoutError' && !error.message.includes('net::ERR_')) throw error
   })
 }
+let renderHeight = 0
+async function configureDensity() {
+  // A fresh login tab uses its native density. On a reused visible tab
+  // clearing and restoring the override triggers a pair of resize events.
+  // Mode changes already invalidate input and loginFrame checks the surface.
+  if (!automated || renderHeight === capture.height) return
+  capture.ready = false
+  const target = capture.height
+  const ratio = await setRenderDensity(displaySession,headlessSession,target)
+  console.error('网页渲染密度',ratio,'目标高度',target)
+  renderHeight = target
+}
+
 async function attachPage() {
   displaySession = await context.newCDPSession(page)
+  renderHeight = 0
   capture.ready = false
+  frameCount = resizeCount = 0
+  lastLayout = ''
+  if (!headlessSession && displaySession.on) {
+    await displaySession.send('Page.enable')
+    displaySession.on('Page.frameResized', () => { resizeCount++ })
+  }
   // Keep rendering when the user returns to the assistant. Never focus the
   // desktop window, resize the page or toggle focus during a capture.
   await displaySession.send('Emulation.setFocusEmulationEnabled', {enabled:true})
+  await configureDensity()
   watchPage(page)
   navigate().catch(error => console.error(error.name))
 }
 
 async function connect(mode) {
-  const options = launchOptions(mode,capture.pixelRatio)
+  const scale = capture.reason ? 1 : Number(process.env.ICE_WEB_SCALE ?? 1)
+  const options = launchOptions(mode,capture.pixelRatio,scale)
   // Keep visibility fixed even if a page crashes or the worker reconnects.
   headlessSession ??= options.headless
   if (headlessSession !== options.headless) throw Error('不可在无窗口和可见网页之间切换')
@@ -97,6 +153,7 @@ async function connect(mode) {
   capture.ready = false
   capture.lastBox = null
   if (page && !page.isClosed() && !crashed) {
+    await configureDensity()
     // Only an explicit request to open the login window selects the tab.
     if (!automated) await page.bringToFront()
     return title
@@ -107,8 +164,7 @@ async function connect(mode) {
   context = undefined
   crashed = false
   try {
-    context = await chromium.launchPersistentContext(
-      join(process.env.LOCALAPPDATA, 'IceAgeAutoCompanion', 'Chrome'), options)
+    context = await launchDedicated(chromium,options)
     page = context.pages()[0] ?? await context.newPage()
     await attachPage()
     return title
@@ -118,6 +174,12 @@ async function connect(mode) {
     context = undefined
     throw error
   }
+}
+
+export function validQuantityDrag(x,y,end) {
+  if (![x,y].every(Number.isInteger) || !Number.isFinite(end) || y < 330 || y > 640) return false
+  if (x === 117) return Number.isInteger(end) && end >= 117 && end <= 261
+  return x >= 162 && x <= 393 && end >= 162 && end <= 393 && y <= 613
 }
 
 export async function handle({ command, mode, path, x, y, direction }) {
@@ -138,9 +200,27 @@ export async function handle({ command, mode, path, x, y, direction }) {
   const current = new URL(page.url())
   if (['about:', 'chrome-error:', 'chrome:'].includes(current.protocol))
     throw Error('导航中，等待页面就绪')
-  if (current.origin + current.pathname.replace(/\/$/, '') !== url)
-    throw Object.assign(Error('网页已离开游戏地址，请检查登录状态'), { code: 'LOGIN_REQUIRED' })
+  if (current.origin + current.pathname.replace(/\/$/, '') !== url) {
+    capture.ready = false
+    const message = headlessSession ? '无窗口网页已离开游戏，请手动打开登录窗口重新登录' : '网页已离开游戏地址，请检查登录状态'
+    throw Object.assign(Error(message), { code: 'LOGIN_REQUIRED' })
+  }
   if (command === 'retryNetwork' && automated) return retryNetwork(activePage)
+  if (automated && !headlessSession && ['maximizeGame','viewStatus'].includes(command)) {
+    const {windowId,bounds} = await displaySession.send('Browser.getWindowForTarget')
+    if (command === 'maximizeGame') {
+      capture.ready = false
+      if (bounds.windowState !== 'maximized')
+        await displaySession.send('Browser.setWindowBounds',{windowId,bounds:{windowState:'maximized'}})
+      return true
+    }
+    return {state:bounds.windowState,resizeCount,...await liveView(displaySession)}
+  }
+  if (command === 'surfaceStatus' && automated) {
+    const surface = await gameSurface()
+    if (!surface) return '未定位游戏画布'
+    return '游戏区域 ' + Math.round(surface.box.width) + '×' + Math.round(surface.box.height)
+  }
   if (command === 'reloadMap' && automated) {
     // Only after the game URL check. Never replay an input when reloading.
     openedAt = performance.now()
@@ -151,7 +231,40 @@ export async function handle({ command, mode, path, x, y, direction }) {
   const drawer = command === 'scrollTown'
   const treasure = command === 'scrollTreasure'
   const troops = command === 'scrollTraining'
-  const scroll = drawer || treasure || troops || ['scrollDaily','scrollQuest','scrollSearch'].includes(command)
+  if ((command === 'cityView' || command === 'quantityDrag') && automated) {
+    if (!capture.ready) throw Error('尚未获取当前画质的有效画面，已拦截操作')
+    const box = await gameBox()
+    const routes = {left:[317,420,113,420],right:[113,420,317,420],
+                    up:[233,568,233,273],down:[233,273,233,568]}
+    if (command === 'quantityDrag') {
+      if (!validQuantityDrag(x,y,direction))
+        throw Error('数量滑块超出操作范围')
+      routes.quantity = [x,y,direction,y]
+      direction = 'quantity'
+    }
+    if (!['out','in',...Object.keys(routes)].includes(direction)) throw Error('未知的城内移动方向')
+    if (activePage !== page || crashed) throw Error('页面已切换')
+    const point = (x,y)=>capture.inputPoint(box,484+x,182+y)
+    if (direction === 'out' || direction === 'in') {
+      await activePage.mouse.move(...point(237,420))
+      await activePage.mouse.wheel(0,direction === 'out' ? 480 : -480)
+    } else {
+      const [x,y,u,v] = routes[direction]
+      await activePage.mouse.move(...point(x,y))
+      await activePage.mouse.down()
+      try {
+        for(let i=1;i<=16;i++) {
+          await activePage.mouse.move(...point(x+(u-x)*i/16,y+(v-y)*i/16))
+          await new Promise(resolve=>setTimeout(resolve,24))
+        }
+        await new Promise(resolve=>setTimeout(resolve,250))
+      } finally { await activePage.mouse.up() }
+    }
+    return true
+  }
+  const dailyDown = command === 'scrollDaily' && direction === 'down'
+  const formation = command === 'scrollFormation'
+  const scroll = formation || drawer || treasure || troops || ['scrollDaily','scrollQuest','scrollSearch'].includes(command)
   if (automated && (command === 'click' || scroll) && !capture.ready)
     throw Error('尚未获取当前画质的有效画面，已拦截操作')
   if (scroll && automated) {
@@ -160,19 +273,19 @@ export async function handle({ command, mode, path, x, y, direction }) {
     const tabs = command === 'scrollSearch' || troops
     if (tabs && direction !== undefined && !['left','right'].includes(direction)) throw Error('未知的搜索栏滚动方向')
     const slideLeft = tabs && direction === 'left'
-    if ((drawer || treasure) && !['up','down'].includes(direction)) throw Error('未知的列表滚动方向')
+    if ((drawer || treasure || (formation && direction !== undefined)) && !['up','down'].includes(direction)) throw Error('未知的列表滚动方向')
     // Drag through the middle of the drawer, away from its right-hand action buttons.
     const steps = drawer || treasure ? 16 : tabs ? 12 : quest ? 8 : 28
-    const [left,top] = troops
+    const [left,top] = formation ? capture.inputPoint(box,484+64,182+(direction === 'down' ? 385 : 590)) : troops
       ? capture.inputPoint(box, 484 + (slideLeft ? 389 : 87), 182 + 414)
       : treasure
       ? capture.inputPoint(box, 484 + 118, 182 + (direction === 'down' ? 690 : 390))
       : drawer
       ? capture.inputPoint(box, 484 + 110, 182 + (direction === 'down' ? 525 : 290))
-      : capture.inputPoint(box, tabs ? (slideLeft ? 895 : 590) : 722, tabs ? 926 : 182 + 846 * (quest ? .75 : .72))
-    const travel = treasure ? (direction === 'down' ? 300 : -300) / 846
+      : capture.inputPoint(box, tabs ? (slideLeft ? 895 : 590) : 722, tabs ? 926 : 182 + 846 * (quest ? .75 : dailyDown ? .32 : .72))
+    const travel = formation ? (direction === 'down' ? -205 : 205)/846 : treasure ? (direction === 'down' ? 300 : -300) / 846
       : drawer ? (direction === 'down' ? 235 : -235) / 846
-      : tabs ? 0 : steps * (quest ? .041 : .014)
+      : tabs ? 0 : steps * (quest ? .041 : dailyDown ? -.014 : .014)
     if (activePage !== page || crashed) throw Error("页面已切换")
     await activePage.mouse.move(left, top)
     await activePage.mouse.down()
@@ -187,13 +300,29 @@ export async function handle({ command, mode, path, x, y, direction }) {
     } finally { await activePage.mouse.up() }
   } else if (command === 'screen') {
     try {
+      await configureDensity()
+      const before = resizeCount
       const selected = {}
       const result = automated
         ? await capture.capture(() => gameBox(selected),
-            height => canvasPixels(selected.node,selected.frame,height))
+            (height,sync,preferSurface) => canvasPixels(selected.node,selected.frame,height,sync,
+              displaySession,selected.box,preferSurface,!headlessSession))
         : await loginFrame(displaySession)
       if (activePage !== page || crashed || page.url() !== current.href) throw Error('网页正在跳转，等待页面就绪')
       await writeFile(path, result.png)
+      if (automated && !headlessSession) {
+        const {viewWidth,viewHeight,x,y,width,height} = selected.box
+        const layout = JSON.stringify({viewWidth,viewHeight,x,y,width,height,
+          surface:result.info.surface,canvas:result.info.canvasSize,backing:result.info.backing,source:result.info.source})
+        if (layout !== lastLayout) {
+          lastLayout = layout
+          frameCount = 0
+        }
+        frameCount++
+        if (frameCount === 1 || frameCount % 10 === 0 || before !== resizeCount)
+          console.error(new Date().toISOString(),'取帧',frameCount,'尺寸事件累计',resizeCount,
+            '本帧期间',resizeCount-before,layout)
+      }
       capture.ready = automated
       return result.info
     } catch (error) {

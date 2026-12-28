@@ -51,6 +51,7 @@ class Promotions(TestCase):
         self.reader.read.return_value = ""
         # Isolate the promotion flow on a map with no outstanding home shortcuts.
         self.world = reference("raidqueue").copy()
+        self.world[191:207,195:211] = 0
         self.world[65:108,209:266] = 0
         self.world[710:774,259:320] = 0
         self.guard = PromotionGuard()

@@ -88,6 +88,16 @@ def recommended():
 
 
 class TreasureTests(unittest.TestCase):
+    def test_treasure_shortcut_with_red_badge_still_checks_uncovered_icon(self):
+        from extra_tasks import treasure_entry
+        from quest import reference
+        city = reference("daily/15").copy()
+        city[546:574,41:52] = (0,0,235)
+        with patch("extra_tasks.queue_map",return_value="城内"):
+            self.assertIsNotNone(treasure_entry(city))
+            city[546:602,11:52] = 0
+            self.assertIsNone(treasure_entry(city))
+
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(
@@ -103,6 +113,17 @@ class TreasureTests(unittest.TestCase):
         self.addCleanup(d.db.close)
         d.frame()
         return d
+
+    def test_wait_for_moving_reward_footer_without_clicking_other_buttons(self):
+        from treasure import _dismiss
+        title = ("rewards", 238, 190)
+        d = self.replay(canvas(title), canvas(title, ("continue",238,822)),
+                        canvas(title, ("continue",238,824)), board(ALLY))
+        _dismiss(d)
+        self.assertEqual(d.taps, [(238,824)])
+        d = self.replay(canvas(title), canvas(("continue",238,824)))
+        _dismiss(d)
+        self.assertFalse(d.taps)
 
     def test_direct_claim_no_status_label_even_if_no_dispatch_attempts(self):
         im = add_button(board(left=0), 408, "领取")
@@ -173,6 +194,15 @@ class TreasureTests(unittest.TestCase):
         reader.read.side_effect = lambda f,b,s: "" if b[1]==383 and s==4 else text(f,b,s)
         self.assertEqual(buttons(reader,im,PERSONAL),[("前往",407,0),("前往",506,0)])
 
+    def test_blank_small_go_needs_two_agreeing_native_reads(self):
+        from browser_connection import GameFrame
+        im = add_button(board(),407,"前往").view(GameFrame)
+        im.native = im.copy()
+        reader = Mock()
+        for native,expected in ((["前往","前往"],[("前往",407,0)]),(["前往","购买"],[])):
+            reader.read.side_effect = ["","","",*native]
+            self.assertEqual(buttons(reader,im,PERSONAL),expected)
+
     def test_startup_handles_map_or_intermediate_board_without_dispatch(self):
         from quest import reference
         sheet,tab,city = recommended(),board(),reference("daily/15")
@@ -210,6 +240,14 @@ class TreasureTests(unittest.TestCase):
         prepare_start(d)
         self.assertEqual(d.taps,[(64,805)])
         self.assertIs(d.last,city)
+
+    def test_startup_leaves_interrupted_resource_search_without_replaying_search(self):
+        from quest import reference
+        search, world = reference("daily/30"), reference("daily/34")
+        d = self.replay(search,search,search,world)
+        prepare_start(d)
+        self.assertEqual(d.taps,[(97,422)])
+        self.assertIs(d.last,world)
 
     def test_loading_header_is_not_a_loaded_list(self):
         from extra_tasks import run_treasure, treasure_entry
@@ -377,6 +415,17 @@ class TreasureTests(unittest.TestCase):
             d.db.execute("SELECT state FROM actions").fetchone(), ("confirmed",)
         )
 
+    def test_obscured_help_text_still_needs_ally_icon_and_labeled_count(self):
+        from quest import game_sample
+        r = Mock()
+        im = board(ALLY)
+        r.read.return_value = "助盟友次数:3/3"
+        self.assertIsNone(remaining(r, im, ALLY))
+        im[216:234,295:319] = game_sample("ally_help")
+        self.assertEqual(remaining(r, im, ALLY),3)
+        r.read.return_value = "劫掠他人次数:3/3"
+        self.assertIsNone(remaining(r, im, ALLY))
+
     def test_missing_help_count_rejects_robbery_count(self):
         r = Mock()
         for value in (
@@ -409,6 +458,41 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(
             d.db.execute("SELECT state FROM actions").fetchone(), ("confirmed",)
         )
+
+    def test_treasure_header_fallback_needs_title_and_both_tabs(self):
+        im = board(ALLY,1)
+        reader = Mock()
+        reader.labels.return_value = [(PERSONAL,122,299),(ALLY,362,299)]
+        reader.read.return_value = "藏宝阁"
+        self.assertEqual(panel(reader,im),ALLY)
+        reader.labels.return_value.append(("消耗元宝",183,412))
+        self.assertIsNone(panel(reader,im))
+
+    def test_delayed_help_count_needs_two_new_frames(self):
+        from treasure import recheck_help
+        d = self.replay(board(ALLY,1),board(ALLY,0),board(ALLY,0))
+        entry = d.record("盟友宝藏帮助")
+        d.db.execute("INSERT INTO ally_help_counts VALUES(?,?,?)",(entry,d.day,1))
+        recheck_help(d)
+        self.assertFalse(d.has_pending("盟友宝藏帮助"))
+        self.assertEqual(d.taps,[])
+
+    def test_recheck_persists_before_click_and_requires_two_matching_frames(self):
+        before = add_button(board(ALLY,3),392,"帮助",3)
+        d = self.replay(before,before,before,board(ALLY,3))
+        visit(d,ALLY)
+        self.assertTrue(d.has_pending("盟友宝藏帮助"))
+        self.assertEqual(d.db.execute("SELECT before_count FROM ally_help_counts").fetchone(),(3,))
+        after = add_button(board(ALLY,2),392,"帮助",2)
+        add_button(after,490,"帮助",4)
+        changed = self.replay(after,board(ALLY,3))
+        visit(changed,ALLY)
+        self.assertTrue(changed.has_pending("盟友宝藏帮助"))
+        self.assertEqual(changed.taps,[])
+        again = self.replay(after,after,after,after,board(ALLY,1))
+        visit(again,ALLY)
+        self.assertEqual(again.taps,[(405,490)])
+        self.assertFalse(again.has_pending("盟友宝藏帮助"))
 
     def test_disabled_help_or_changing_row_never_tapped(self):
         im = add_button(board(ALLY), 392, "帮助", 3)

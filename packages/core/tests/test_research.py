@@ -45,6 +45,7 @@ class PlanningTests(TestCase):
 class PanelTests(TestCase):
     def setUp(self):
         self.task, self.daily = Mock(), Mock()
+        self.task.stop.wait.return_value = False
         self.task.policy.research_speed_reserve_minutes = 500
         self.daily.record.return_value = 17
         self.image = np.zeros((846,476,3),np.uint8)
@@ -53,6 +54,51 @@ class PanelTests(TestCase):
         self.enterContext(patch("research.building_icon",return_value=(445,129)))
         self.enterContext(patch("research.report_map",return_value=True))
 
+    def test_idle_academy_only_dismisses_menu(self):
+        self.task.reader.labels.return_value = []
+        self.task.reader.read.side_effect = lambda im,b,s: {310:"太学院",496:"·详情" if s==4 else "",528:"升级"}.get(b[1],"")
+        self.image[:] = (237,207,191)
+        accelerate(self.task,self.daily,"test")
+        self.task.click.assert_called_once_with((130,660),1)
+        self.daily.record.assert_not_called()
+        self.image[:] = 0
+        self.task.click.reset_mock()
+        accelerate(self.task,self.daily,"test")
+        self.task.click.assert_not_called()
+
+    def test_guided_academy_needs_label_and_chevrons_on_both_frames(self):
+        from quest import game_sample
+        self.image[489:522,255:291] = game_sample("research_accel")
+        self.image[528:545,265:289] = game_sample("research_accel_label")
+        self.task.reader.read.side_effect = lambda im,b,s: "太学院" if b[1]==308 else "加谏"
+        self.task.reader.labels.return_value = []
+        self.task.frame.side_effect = [self.image] + [np.zeros_like(self.image)] * 4
+        self.assertIsNone(read_panel(self.task,from_report=True))
+        self.task.click.assert_not_called()
+        self.task.frame.side_effect = None
+        self.assertIsNone(read_panel(self.task,from_report=True))
+        self.task.click.assert_called_once_with((273,505),1.5)
+        self.daily.record.assert_not_called()
+
+    def test_hand_covering_label_needs_matching_adjacent_academy_flag(self):
+        from quest import game_sample
+        from research import academy_accel
+        self.image[489:522,255:291] = game_sample("research_accel")
+        self.task.reader.read.side_effect = lambda im,b,s: "太学院" if b[1]==308 else ""
+        self.assertIsNone(academy_accel(self.task.reader,self.image))
+        self.image[438:485,312:355] = game_sample("academy_research_flag")
+        self.assertEqual(academy_accel(self.task.reader,self.image),(273,505))
+        self.task.reader.read.side_effect = lambda *a: "火炉"
+        self.assertIsNone(academy_accel(self.task.reader,self.image))
+
+    def test_accel_label_with_guide_punctuation_still_requires_academy(self):
+        from quest import game_sample
+        from research import academy_accel
+        self.image[489:522,255:291] = game_sample("research_accel")
+        for name, expected in (("太学院",(273,505)),("火炉",None)):
+            self.task.reader.read.side_effect = lambda im,b,s: name if b[1]==308 else "加速`"
+            self.assertEqual(academy_accel(self.task.reader,self.image), expected)
+
     def test_title_and_timer_must_be_unambiguous(self):
         self.task.reader.read.side_effect = ["03:49:59","03:49:59","03:40:00"]
         self.assertIsNone(read_panel(self.task))
@@ -60,6 +106,23 @@ class PanelTests(TestCase):
         self.assertIsNone(accelerate(self.task,self.daily,"key"))
         self.task.click.assert_not_called()
         self.daily.record.assert_not_called()
+
+    def test_hd_research_quote_needs_three_labels_and_two_matching_times(self):
+        from main_task import safe_use
+        item = stock(1736)[0]
+        self.image[690:744,170:306] = (210,150,30)
+        labels = [("立刻完成",89,706),("使用",238,716),("科研加速",238,326)]
+        self.task.reader.read.side_effect = lambda im,b,s: "1193" if b[2]==72 else (
+            "》19:53:00" if b[0]==236 else "19:53:00")
+        self.enterContext(patch("main_task.building_icon",side_effect=lambda im,k: {
+            "use":(238,717),"total":(201,606)}.get(k)))
+        self.enterContext(patch("main_task.selected",return_value=True))
+        self.enterContext(patch("main_task.match_icon",return_value=(90,705)))
+        def quote(lines):
+            return safe_use(self.image,item,self.task.reader,1736,category="research",labels=lines)
+        self.assertEqual(quote(labels),((238,717),1193))
+        self.assertIsNone(quote(labels[1:]))
+        self.assertIsNone(quote([labels[0],("使用",388,716),labels[2]]))
 
     def test_single_digit_needs_matching_total_time(self):
         def quote(duration, count):
@@ -76,9 +139,21 @@ class PanelTests(TestCase):
 
     def run_panels(self, panels, quotes):
         with patch("research.read_panel",side_effect=panels), \
-             patch("research.selected",side_effect=lambda im,i: i.minutes == 60 or len(panels)==2), \
+             patch("research.selected",side_effect=lambda im,i: i.minutes == 60 or len(panels[0].items)==1), \
              patch("research.safe_use",side_effect=quotes):
             return accelerate(self.task,self.daily,"key")
+
+    def test_short_slider_waits_for_verified_finish_before_using(self):
+        first = self.panel(1742,seconds=1178*60+10)
+        after = self.panel(1742,seconds=1178*60-1)
+        self.assertEqual(self.run_panels([first,first,after],[((238,717),1178)]*2),17)
+        self.task.stop.wait.assert_called_once_with(11)
+        self.task.click.assert_any_call((238,717),1.5)
+
+    def test_short_slider_cannot_spend_on_stale_timer(self):
+        first = self.panel(1742,seconds=1178*60+10)
+        self.assertIsNone(self.run_panels([first]*3,[((238,717),1178)]))
+        self.daily.record.assert_not_called()
 
     def test_insufficient_closes_without_charging(self):
         self.run_panels([self.panel(700)],[])

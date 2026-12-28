@@ -1,7 +1,9 @@
 """Ordered desktop task selection. Expanding a row never changes its selection."""
 import tkinter as tk
 from tkinter import ttk
-from gameplay import TASK_OPTIONS
+from gameplay import DAILY_ITEMS, DEFAULT_LOOT, LOOT_ORDER, BUILDING_ORDER, DEFAULT_CARAVAN_LEVEL_LEAD, MAX_CARAVAN_LEVEL_LEAD, TASK_OPTIONS
+from poll_board import PollBoard
+from plan_settings import plan_rows
 
 INK = "#17314a"
 MUTED = "#536d80"
@@ -10,23 +12,9 @@ PAPER = "#f1f5f8"
 WHITE = "#ffffff"
 
 
-def plan_rows(saved, default_order):
-    if saved is None:
-        return {name: (True, True, TASK_OPTIONS[name]) for name in default_order}
-    if not isinstance(saved, dict) or set(saved) != set(TASK_OPTIONS):
-        raise ValueError("保存的任务列表不完整，请核对 profiles/tasks.json")
-    rows = {}
-    for name, row in saved.items():
-        if (not isinstance(row,dict) or type(row.get("enabled")) is not bool
-                or type(row.get("expanded")) is not bool or not isinstance(row.get("items"),list)
-                or any(key not in TASK_OPTIONS[name] for key in row["items"])):
-            raise ValueError(f"{name} 配置有误，请检查勾选项")
-        rows[name] = row["enabled"],row["expanded"],row["items"]
-    return rows
-
-
 class TaskBoard(tk.Frame):
-    def __init__(self, parent, saved, default_order, changed):
+    def __init__(self, parent, saved, default_order, changed, caravan_lead=DEFAULT_CARAVAN_LEVEL_LEAD,
+                 poll=None, building_order=BUILDING_ORDER, loot=DEFAULT_LOOT):
         super().__init__(parent, bg=PAPER)
         self.changed = changed
         self.rows, self.checks, self.options = {}, {}, {}
@@ -34,6 +22,7 @@ class TaskBoard(tk.Frame):
         self.status = {}
         self.locked = False
         self.drag = None
+        self.caravan_lead = tk.StringVar(self, value=str(caravan_lead))
         data = plan_rows(saved,default_order)
         self.order = list(data)
         for name,(enabled,expanded,selected) in data.items():
@@ -69,35 +58,104 @@ class TaskBoard(tk.Frame):
                 self.arrows[name] = arrow
                 detail = tk.Frame(row,bg=WHITE,padx=25,pady=5)
                 self.details[name] = detail
-                for key in TASK_OPTIONS[name]:
-                    child = ttk.Checkbutton(detail,text=key,command=self._changed,style="Choice.TCheckbutton")
+                choices = tk.Frame(detail,bg=WHITE)
+                choices.pack(anchor="w")
+                for index,key in enumerate(TASK_OPTIONS[name]):
+                    child = ttk.Checkbutton(choices,text=key,command=self._changed,style="Choice.TCheckbutton")
                     child.state(["!alternate","selected" if key in selected else "!selected"])
-                    child.pack(side="left",padx=(0,14))
+                    columns = 2 if name == "每日任务" else 3
+                    child.grid(row=index//columns,column=index%columns,sticky="w",padx=(0,14))
                     self.options[name][key] = child
+                if name == "每日任务":
+                    group = tk.Frame(detail, bg=WHITE)
+                    group.pack(anchor="w", padx=(20,0), pady=(6,0))
+                    self.daily_checks = {}
+                    saved_items = (saved or {}).get(name, {}).get("daily_items", DAILY_ITEMS)
+                    for i, key in enumerate(DAILY_ITEMS):
+                        box = ttk.Checkbutton(group, text=key, command=self._changed, style="Choice.TCheckbutton")
+                        box.state(["!alternate","selected" if key in saved_items else "!selected"])
+                        box.grid(row=i//3, column=i%3, sticky="w", padx=(0,9), pady=2)
+                        self.daily_checks[key] = box
+                if name == "商队":
+                    quality = tk.Frame(detail, bg=WHITE)
+                    quality.pack(anchor="w", pady=(6,0))
+                    tk.Label(quality, text="刷新前掠夺", bg=WHITE, fg=INK).pack(side="left")
+                    self.loot_checks = {}
+                    for q in LOOT_ORDER:
+                        box = ttk.Checkbutton(quality, text=q, style="Choice.TCheckbutton",
+                                              command=lambda name=q: self._loot_changed(name))
+                        box.state(["!alternate", "selected" if q in loot else "!selected"])
+                        box.pack(side="left", padx=3)
+                        self.loot_checks[q] = box
+                    tk.Label(detail, text="免费刷新用完后，自动补选精英、普通", bg=WHITE, fg=MUTED).pack(anchor="w")
+                    line = tk.Frame(detail,bg=WHITE)
+                    line.pack(anchor="w",pady=(6,0))
+                    tk.Label(line,text="掠夺时总等级至少领先",bg=WHITE,fg=INK).pack(side="left")
+                    self.lead_input = ttk.Spinbox(line,from_=1,to=MAX_CARAVAN_LEVEL_LEAD,
+                                                  width=5,justify="center",textvariable=self.caravan_lead)
+                    self.lead_input.pack(side="left",padx=5)
+                    tk.Label(line,text="级",bg=WHITE,fg=INK).pack(side="left")
                 if expanded:
                     detail.pack(fill="x",pady=(0,4))
             status = tk.Label(head,bg=WHITE,fg=MUTED,font=("Microsoft YaHei UI",9))
             status.pack(side="right",padx=6)
             self.status[name] = status
+        self.poll = PollBoard(self, poll, saved, building_order, changed)
+        self.status["轮询任务"] = self.poll.status
         self._layout()
         self.refresh()
+        self.caravan_lead.trace_add("write",self._lead_changed)
+
+    def loot_selection(self):
+        return [q for q, box in self.loot_checks.items() if box.instate(["selected"])]
+
+    def _loot_changed(self, name):
+        if not self.loot_selection():
+            self.loot_checks[name].state(["selected"])
+        self._changed()
+
+    def lead_value(self):
+        raw = self.caravan_lead.get().strip()
+        if raw.isdecimal() and len(raw) <= 3 and 1 <= int(raw) <= MAX_CARAVAN_LEVEL_LEAD:
+            return int(raw)
+        raise ValueError(f"商队掠夺等级差须为 1 到 {MAX_CARAVAN_LEVEL_LEAD} 的整数")
+
+    def _lead_changed(self, *_):
+        self.refresh()
+        if not self.lead_input.instate(["invalid"]):
+            self.changed()
 
     def _layout(self):
+        self.poll.pack_forget()
         for row in self.rows.values():
             row.pack_forget()
         for i,name in enumerate(self.order,1):
             self.numbers[name].configure(text=f"{i:02}")
             self.rows[name].pack(fill="x",pady=(0,7))
+        self.poll.pack(fill="x",pady=(0,7))
 
     def snapshot(self):
-        return {name:dict(enabled=self.checks[name].instate(["selected"]),
+        rows = {name:dict(enabled=self.checks[name].instate(["selected"]),
                           expanded=name not in self.details or bool(self.details[name].winfo_manager()),
                           items=[key for key,c in self.options[name].items() if c.instate(["selected"])])
                 for name in self.order}
 
+        rows["每日任务"]["daily_items"] = [key for key, box in self.daily_checks.items()
+                                        if box.instate(["selected"])]
+        return rows
+
     def selected(self):
-        return [(name,tuple(row["items"])) for name,row in self.snapshot().items()
-                if row["enabled"] and (not TASK_OPTIONS[name] or row["items"])]
+        plan = []
+        for name, row in self.snapshot().items():
+            items = row["items"]
+            if name == "每日任务" and "每日必做" in items:
+                if row["daily_items"]:
+                    items.extend(row["daily_items"])
+                else:
+                    items.remove("每日必做")
+            if row["enabled"] and (not TASK_OPTIONS[name] or items):
+                plan.append((name, tuple(items)))
+        return plan
 
     def refresh(self):
         for name,row in self.snapshot().items():
@@ -107,9 +165,29 @@ class TaskBoard(tk.Frame):
             if row["enabled"] and TASK_OPTIONS[name]:
                 label = f"已选 {len(row['items'])}/{len(TASK_OPTIONS[name])}" if row["items"] else "未选子项"
             self.status[name].configure(text=label,fg=MUTED)
+        parent = self.options["每日任务"]["每日必做"]
+        active = parent.instate(["selected", "!disabled"])
+        for child in self.daily_checks.values():
+            child.state(["!disabled" if active else "disabled"])
+        count = sum(c.instate(["selected"]) for c in self.daily_checks.values())
+        parent.configure(text=f"每日必做 {count}/{len(DAILY_ITEMS)}")
+        enabled = self.options["商队"]["他人商队"].instate(["selected", "!disabled"])
+        for box in self.loot_checks.values():
+            box.state(["!disabled" if enabled else "disabled"])
+        self.lead_input.state(["!disabled" if enabled else "disabled"])
+        try:
+            self.lead_value()
+        except ValueError:
+            self.lead_input.state(["invalid"])
+            if enabled:
+                self.status["商队"].configure(text=f"请输入 1–{MAX_CARAVAN_LEVEL_LEAD} 的整数",fg="#aa381e")
+        else:
+            self.lead_input.state(["!invalid"])
 
     def lock(self,value):
         self.locked = value
+        self.poll.locked = value
+        self.poll.refresh()
         for control in self.checks.values():
             control.state(["disabled" if value else "!disabled"])
         self.refresh()

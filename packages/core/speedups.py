@@ -47,10 +47,49 @@ def examples():
 
 
 def quantity(tile):
+    return _digits(glyphs(tile))
+
+
+@lru_cache(None)
+def small_digits():
+    """Extra individual glyphs from small-window construction screenshots."""
+    from quest import game_sample
+    result = []
+    for digits in ("6","53"):
+        masks = glyphs(game_sample("build_stack_"+digits))
+        if len(masks) == len(digits):
+            result.extend(zip(digits, masks))
+    slider = game_sample("build_slider_6").min(axis=2)
+    for threshold in (155,175):
+        mask = (slider > threshold).astype(np.uint8)
+        x,y,w,h = cv2.boundingRect(mask)
+        result.append(("6", cv2.resize(mask[y:y+h,x:x+w].astype(np.float32),(12,16))))
+    return result
+
+
+def slider_digit(crop):
+    """Read only one isolated centered digit when WinRT returns no text."""
+    if crop.shape != (37,72,3):
+        return None
+    votes = []
+    for threshold in (155,175):
+        mask = (crop.min(axis=2)>threshold).astype(np.uint8)
+        boxes = cv2.connectedComponentsWithStats(mask)[2][1:]
+        if len(boxes) != 1:
+            return None
+        x,y,w,h,_ = boxes[0]
+        if not (3 <= w <= 12 and 9 <= h <= 16 and abs(x+w/2-36)<=3 and abs(y+h/2-18)<=3):
+            return None
+        glyph = cv2.resize(mask[y:y+h,x:x+w].astype(np.float32),(12,16))
+        votes.append(_digits([glyph]) or _digits([glyph],small_digits()))
+    return votes[0] if votes[0] == votes[1] else None
+
+
+def _digits(masks, extra=()):
     digits = ""
-    for mask in glyphs(tile):
+    for mask in masks:
         errors = {}
-        for digit, sample in examples():
+        for digit, sample in (*examples(), *extra):
             errors[digit] = min(errors.get(digit,1), float(np.abs(mask-sample).mean()))
         first, second = sorted(errors,key=errors.get)[:2]
         if errors[first] > .16 or errors[second]-errors[first] < .025:
@@ -59,7 +98,7 @@ def quantity(tile):
     return int(digits) if digits and digits[0]!="0" else None
 
 
-def inventory(image, *, research_reader=None):
+def inventory(image, *, research_reader=None, training_reader=None):
     result = []
     for minutes in (1,60):
         # Identify duration by the header and arrows, category by the lower-left badge.
@@ -91,12 +130,15 @@ def inventory(image, *, research_reader=None):
             if score < .8 or score-scores[1][0]<.1:
                 continue
             count = quantity(tile)
-            if kind == "research" and research_reader is not None and not count:
+            if not count and kind in ("build","all") and research_reader is None and training_reader is None:
+                count = _digits(glyphs(tile),small_digits())
+            reader = research_reader if kind == "research" else training_reader if kind in ("troop","all") else None
+            if reader is not None and not count:
                 # Some font sizes distort a digit. Require two matching reads and
                 # the same number of complete glyphs before accepting the stack.
                 length = len(glyphs(tile))
                 if length:
-                    reads = [research_reader.read(tile,(35,54,46,27),s) for s in (3,4,5)]
+                    reads = [reader.read(tile,(35,54,46,27),s) for s in (3,4,5)]
                     values = [v for v in reads if re.fullmatch(r"[1-9]\d{0,3}",v)]
                     if len(values) >= 2 and len(set(values)) == 1 and len(values[0]) == length:
                         count = int(values[0])
@@ -104,6 +146,28 @@ def inventory(image, *, research_reader=None):
                 used.append((x,y))
                 result.append(Item(kind,minutes,count,(x+size//2,y+size//2)))
     return result
+
+
+def construction_counts(items):
+    """Only the construction screen allows pooling universal and hammer tiles."""
+    result = {}
+    for kind, minutes, count, _ in items:
+        if kind not in ("all","build"):
+            continue
+        if (type(minutes) is not int or minutes not in (1,60) or type(count) is not int
+                or count <= 0 or (kind,minutes) in result):
+            return {}
+        result[kind,minutes] = count
+    return result
+
+
+def construction_affordable(counts, seconds, reserve):
+    """Pool usable minutes, rounding the entire remaining timer up once."""
+    if not seconds or seconds <= 0 or reserve < 0:
+        return False
+    minutes = (seconds+59)//60
+    total = sum(m*n for (_,m),n in counts.items())
+    return total - reserve >= minutes
 
 
 def usable(items, category="build"):

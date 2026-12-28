@@ -16,7 +16,7 @@ def reload_map(browser, capture, ready, stop, log):
 
 
 def wait_ready(browser, capture, ready, stop, log, *, retry_network=False, clock=time.monotonic):
-    from browser_connection import PageCrashed, PageLoading
+    from browser_connection import CaptureTimeout, PageCrashed, PageLoading
     recovered = False
     deadline = clock() + 120
     next_log = 0
@@ -39,6 +39,8 @@ def wait_ready(browser, capture, ready, stop, log, *, retry_network=False, clock
             deadline = clock() + 120
             continue
         except PageLoading as exc:
+            if isinstance(exc, CaptureTimeout) and clock() >= deadline:
+                raise
             reason = str(exc)
             # HTML overlays block canvas reads. Retry only a verified network
             # dialog, once per startup, never in a preview or after submission.
@@ -57,4 +59,6 @@ def wait_ready(browser, capture, ready, stop, log, *, retry_network=False, clock
             next_log = now + 10
         if stop.wait(min(2, deadline-now)):
             raise InterruptedError
+    if getattr(browser, "headless", False) is True:
+        raise PageLoading("无窗口网页两分钟内未识别游戏，请点击「打开登录窗口」检查登录状态和弹窗")
     raise PageLoading("两分钟内未识别游戏，已保留原网页，请在专用 Chrome 中检查登录状态和弹窗")

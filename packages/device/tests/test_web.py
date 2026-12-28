@@ -5,11 +5,84 @@ from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
-from browser_connection import BrowserConnection, PageLoading
-from threading import Event
+from browser_connection import BrowserConnection, CaptureTimeout, PageLoading
+from threading import Event, Lock
 
 
 class WebTests(unittest.TestCase):
+    def test_capture_source_change(self):
+        conn = BrowserConnection.__new__(BrowserConnection)
+        conn.headless = False
+        conn.quality_log = Mock()
+        for source in ("CDP","合成","CDP"):
+            conn.report_quality(dict(width=720,height=1280,reason="慢",source=source))
+        self.assertEqual(sum("自动降级" in c.args[0] for c in conn.quality_log.call_args_list),1)
+
+    def test_yingyongbao_cannot_send_input_or_switch_into_a_web_session(self):
+        conn = BrowserConnection.__new__(BrowserConnection)
+        conn.mode = "yingyongbao"
+        conn.process = Mock()
+        with self.assertRaisesRegex(RuntimeError, "只读"):
+            conn.click(484, 182)
+        with self.assertRaisesRegex(RuntimeError, "拦截"):
+            conn.click_game(0, 0)
+        with self.assertRaisesRegex(ValueError, "单独连接"):
+            conn.set_mode("background")
+        conn.process.stdin.write.assert_not_called()
+
+    def test_compositor_crop_at_both_qualities_and_invalid_frames(self):
+        conn = BrowserConnection.__new__(BrowserConnection)
+        conn.mode = "background"
+        conn.quality_log = Mock()
+        with TemporaryDirectory() as directory:
+            conn.directory = Mock()
+            conn.directory.name = directory
+            path = Path(directory)/"screen.png"
+            tab = np.zeros((1350,2300,3),np.uint8)
+            tab[35:1288,1340:2045] = (45,95,150)
+            cv2.imencode(".png",tab)[1].tofile(path)
+            info = dict(game=True,surface=[2300,1350],x=1340,y=35,width=705,height=1253,
+                        backing=[705,1253],targetHeight=1920)
+            conn.request = Mock(return_value=info)
+            for height in (1920,1280):
+                info["targetHeight"] = height
+                frame = conn.screen(game_only=True)
+                self.assertEqual(frame.native.shape,(height,height*9//16,3))
+                self.assertEqual(frame.source_pixels.shape, (1253,705,3))
+                self.assertIsNone(frame.source_pixels.base)
+                self.assertEqual(frame.metadata["source_size"], (705,1253))
+                self.assertEqual(frame.metadata["output_size"], (height*9//16,height))
+                self.assertFalse(hasattr(frame[:5], "metadata"))
+                self.assertEqual(frame.shape,(846,476,3))
+                self.assertTrue(np.all(frame.native == (45,95,150)))
+            for invalid in (dict(x=1600),dict(surface=[2301,1350]),dict(targetHeight=0),
+                            dict(backing=[700,1253]),dict(x=0)):
+                conn.request.return_value = dict(info,**invalid)
+                with self.assertRaises(PageLoading):
+                    conn.screen(game_only=True)
+
+    def test_timeout_signal_only_applies_to_screens(self):
+        conn = BrowserConnection.__new__(BrowserConnection)
+        conn.mode = "background"
+        conn.closed = False
+        conn.process, conn.messages, conn.lock = Mock(), Mock(), Lock()
+        conn.messages.get.return_value = {"error":"网页截图超时，等待页面就绪","code":"CAPTURE_TIMEOUT"}
+        with self.assertRaises(CaptureTimeout):
+            conn.request("screen")
+        with self.assertRaises(RuntimeError) as error:
+            conn.request("click")
+        self.assertNotIsInstance(error.exception, PageLoading)
+        conn.messages.get.return_value = {"error":"游戏画布被遮挡，等待页面就绪"}
+        with self.assertRaises(PageLoading) as covered:
+            conn.request("screen")
+        self.assertNotIsInstance(covered.exception, CaptureTimeout)
+        conn.messages.get.return_value = {"error":"locator.all: Frame was detached"}
+        with self.assertRaises(PageLoading):
+            conn.request("screen")
+        with self.assertRaises(RuntimeError) as action:
+            conn.request("click")
+        self.assertNotIsInstance(action.exception, PageLoading)
+
     def test_headless_is_explicit_and_never_starts_login_or_desktop(self):
         with patch("browser_connection.subprocess.Popen") as start:
             for mode, quiet in (("login",True), ("desktop",True), ("background","true")):

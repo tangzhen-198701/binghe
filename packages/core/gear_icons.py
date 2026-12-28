@@ -81,6 +81,68 @@ def red_slots(image, bottom_y):
     return sorted(slots, key=lambda p: (p[1],p[0]))
 
 
+def worn_slots(image, bottom_y):
+    """Four standard slots only. Include unmarked gear, exclude empty green pluses."""
+    slots = [p for p in red_slots(image,bottom_y) if 60 <= bottom_y-p[1] <= 185]
+    for x in (93,189,285,381):
+        y = bottom_y-97
+        if any(abs(sx-x)<18 and abs(sy-y)<18 for sx,sy in slots):
+            continue
+        tile = image[y-39:y+39,x-39:x+39]
+        if tile.shape != (78,78,3):
+            continue
+        plus = cv2.inRange(tile[22:56,22:56], (0,180,0), (145,255,175))
+        if plus.mean() > 55:
+            continue
+        if (_occupied(image,(x-38,y-38,x+38,y+38))
+                and np.mean(tile[23:59,3:8].max(axis=2)>155) > .68):
+            slots.append((x,y))
+
+    def order(point):
+        x,y = point
+        edge = cv2.cvtColor(image[y-13:y+24,x-35:x-30], cv2.COLOR_BGR2HSV)
+        h,s,v = np.median(edge,axis=(0,1))
+        tier = 3
+        if s > 75 and v > 130:
+            if 5 <= h <= 29:
+                tier = 0
+            elif 120 <= h <= 160:
+                tier = 1
+            elif 90 <= h < 120:
+                tier = 2
+        return tier,x
+    return sorted(slots,key=order)
+
+
+def selected_materials(image):
+    """Read tile borders only where a red remove button marks a selected item."""
+    if getattr(image,"shape",None) != (846,476,3):
+        return ()
+    result = []
+    for y in (445,530,615):
+        for x in (95,180,264,349,434):
+            badge = image[y-10:y+10,x-10:x+10]
+            red = cv2.inRange(badge,(15,25,155),(120,135,255))
+            white = cv2.inRange(badge,(210,210,210),(255,255,255))
+            if red.mean() < 115 or red.mean() < 2*white.mean():
+                continue
+            if np.max(np.count_nonzero(white[6:14,3:17],axis=1)) < 7:
+                result.append("未知")
+                continue
+            edge = image[y+15:min(y+40,635),x-56:x-49]
+            h,s,v = np.median(cv2.cvtColor(edge,cv2.COLOR_BGR2HSV),axis=(0,1))
+            kind = "未知"
+            if v >= 140 and s > 90:
+                for label,lo,hi in (("传奇",5,29),("史诗",120,158),("稀有",90,117),("绿装",35,83)):
+                    if lo <= h <= hi:
+                        kind = label
+                        break
+            elif s < 55 and v >= 95:
+                kind = "灰装"
+            result.append(kind)
+    return tuple(result)
+
+
 def red_button(image, point):
     """Bind a notification to the coloured button containing the OCR label."""
     if not point or image.shape != (846,476,3):
@@ -126,13 +188,19 @@ def forge_stone(image):
     if not (70 <= w <= 82 and 70 <= h <= 82 and abs(x+w/2-128) <= 4 and abs(y+h/2-46) <= 4):
         return False
     tile = cv2.resize(area[y:y+h,x:x+w],(78,78))
-    if np.count_nonzero(cv2.inRange(tile[55:],(0,0,150),(115,115,255))) > 4:
+    if np.count_nonzero(cv2.inRange(tile[56:75,8:-8],(0,0,155),(99,88,255))) > 4:
         return False
     head = np.zeros((54,78),np.uint8)
     cv2.line(head,(28,20),(47,25),255,6)
     cv2.line(head,(37,23),(31,48),255,4)
     white = cv2.inRange(tile[:54],(168,205,225),(255,255,255))
-    return cv2.matchTemplate(white,head[14:53,21:54],cv2.TM_CCORR_NORMED)[10:19,17:26].max() >= .68
+    for shape in (head, np.zeros_like(head)):
+        if not shape.any():
+            cv2.line(shape,(27,24),(44,30),255,8)
+            cv2.line(shape,(35,29),(28,48),255,4)
+        if cv2.matchTemplate(white,shape[14:53,21:54],cv2.TM_CCORR_NORMED)[10:19,17:26].max() >= .68:
+            return True
+    return False
 
 
 def close_corner(image):

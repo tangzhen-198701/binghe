@@ -1,4 +1,5 @@
 """Replay the drawer and the two spending decisions without a game account."""
+from dataclasses import replace
 import sqlite3
 import unittest
 from unittest.mock import Mock, patch
@@ -81,6 +82,7 @@ class Construction(unittest.TestCase):
             clicks.append((x,y))
             image = next(state)
         task = MainTask(self.reader,lambda: image,tap,self.stop,Mock(),500,report_map,Mock())
+        task.policy = replace(task.policy, building_order=task.policy.building_order[::-1])
         build.run_idle(task,Mock(),self.db,enabled)
         self.assertIs(image,self.city)
         return clicks
@@ -131,7 +133,7 @@ class Construction(unittest.TestCase):
         self.assertEqual(self.replay(*prefix,self.city)[3:],[(452,356)])
 
     def test_identity_change_or_stop_never_authorizes_upgrade(self):
-        self.reader.read.side_effect = lambda im,box,scale: (
+        self.reader.read.side_effect = lambda im,box,scale,threshold=None: (
             "民居丁等级19" if im is self.detail else "民居甲等级19")
         clicks = self.replay(self.city,self.idle,self.detail,panel(),self.city)
         self.assertEqual(clicks[3:],[(452,356)])

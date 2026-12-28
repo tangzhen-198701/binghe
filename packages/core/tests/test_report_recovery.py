@@ -10,6 +10,9 @@ from quest import (Quest, ReportRetry, read_task, reference, return_to_town,
 
 class ReportRecoveryTests(TestCase):
     def setUp(self):
+        from gameplay import rule_session, load_rules
+        from dataclasses import replace
+        self.enterContext(rule_session(replace(load_rules(),bandit_confirm_progress=True)))
         self.phone = Mock(mode="background")
         self.reader, self.stop, self.log = Mock(), Mock(), Mock()
         self.stop.is_set.return_value = self.stop.wait.return_value = False
@@ -48,6 +51,38 @@ class ReportRecoveryTests(TestCase):
                                     self.stop, self.log, on_wait=on_wait)
         return wait_for_teams(self.reader, self.frame, lambda im,*args: town_button(im),
                               self.stop, self.log, recover=recovery, free_slot=True)
+
+    def test_guided_search_skips_obstructed_world_drawer(self):
+        from quest import game_sample, guided_search_hint, search_icon
+        self.assertIsNone(guided_search_hint(self.world))
+        self.world[364:413,14:42] = game_sample("search_hint")
+        self.world[387:443,32:71] = game_sample("guided_search_near")
+        self.assertIsNotNone(guided_search_hint(self.world))
+        self.assertIsNotNone(search_icon(self.world))
+        with patch("town_queue.scan_town_queues", return_value=(0,4)) as scan:
+            recover = town_queue_check(self.phone,self.reader,self.frame,self.tap,self.stop,self.log)
+            current,count = recover(self.world)
+        self.assertIs(current,self.city)
+        self.assertEqual(count,"0/4")
+        scan.assert_called_once()
+        self.assertEqual(len(self.events),1)
+
+    def test_guided_magnifier_intercepts_world_drawer_once(self):
+        sheet = self.world.copy()
+        def scan(*args):
+            if self.image is self.world:
+                self.image = sheet
+                return None
+            self.assertIs(self.image,self.city)
+            return (1,4)
+        with patch("town_queue.scan_town_queues",side_effect=scan), \
+             patch("quest.search_panel",side_effect=lambda im: im is sheet), \
+             patch("quest.dismiss_search",side_effect=lambda *a:setattr(self,"image",self.world)) as close:
+            recover = town_queue_check(self.phone,self.reader,self.frame,self.tap,self.stop,self.log)
+            current,count = recover(self.world)
+        close.assert_called_once()
+        self.assertIs(current,self.city)
+        self.assertEqual(count,"1/4")
 
     def test_world_drawer_waits_when_full_and_stays_outside_when_slot_free(self):
         top = [("建造队列",30,20),("训兵队列",35,110)]
@@ -118,6 +153,12 @@ class ReportRecoveryTests(TestCase):
         self.assertEqual(self.events[:3], [(18,382),(251,380),(410,806)])
         scan.assert_called_once_with(self.city)
 
+    def test_late_welcome_during_scan_does_not_claim_or_navigate(self):
+        self.image = reference("raidwelcome")
+        with self.assertRaisesRegex(ReportRetry, "欢迎回家"):
+            read_task(self.phone,self.reader,self.frame,self.tap,self.stop,self.log,navigate=False)
+        self.assertEqual(self.events, [])
+
     def test_missing_scroll_enters_city_then_reads_both_tabs(self):
         panel = np.full_like(self.city, 220)
         tab = "日常任务"
@@ -145,6 +186,21 @@ class ReportRecoveryTests(TestCase):
             report = read_task(self.phone,self.reader,self.frame,click,self.stop,self.log,navigate=False)
         self.assertEqual(self.events, [(410,806),(32,691),(120,743),(449,90)])
         self.assertEqual(report, [Quest(20,1,5,"主线任务")])
+
+    def test_guided_town_retries_only_on_unchanged_world(self):
+        from quest import game_sample
+        self.world[387:443,32:71] = game_sample("guided_search_near")
+        def tap(x, y, delay):
+            self.events.append((x,y))
+            if len(self.events) == 2:
+                self.image = self.city
+        self.assertIs(return_to_town(self.world,self.frame,tap,self.stop,self.log), self.city)
+        self.assertEqual(self.events, [(410,806)]*2)
+        self.events.clear()
+        frames = iter([self.world, self.world, self.world//2] + [self.world]*8)
+        with self.assertRaises(ReportRetry):
+            return_to_town(self.world,lambda:next(frames),tap,self.stop,self.log)
+        self.assertEqual(self.events, [(410,806)])
 
     def test_changed_map_before_return_has_no_click(self):
         self.image = self.world//2
@@ -229,6 +285,22 @@ class ReportRecoveryTests(TestCase):
         count.assert_not_called()
         rules.reserve.assert_not_called()
 
+    def test_one_shot_gather_report_scans_before_any_queue_lookup(self):
+        from quest import hunt
+        from gameplay import current_rules, rule_session
+        from dataclasses import replace
+        rules = Mock()
+        rules.reason.return_value = ""
+        def read(*args, **kwargs):
+            args[7].attempted = True
+            return []
+        policy = replace(current_rules(),main_objectives=("采集",),train_troops=False)
+        with rule_session(policy), patch("quest.read_task",side_effect=read) as scan, patch("quest.verified_teams") as teams:
+            hunt(dict(name="流寇",raid3=True,continuous=False),self.phone,rules,self.stop,self.log,
+                 lambda:reference("raid6"),lambda *args:True,self.tap,self.assertTrue,self.reader)
+        scan.assert_called_once()
+        teams.assert_not_called()
+
     def test_daily_limit_allows_reward_sweep_only(self):
         from quest import hunt
         task = dict(name="流寇", raid3=True, limit=20, continuous=True)
@@ -287,8 +359,14 @@ class ReportRecoveryTests(TestCase):
                 kwargs["on_completed"](original._replace(done=1))
             return []
         self.stop.wait.side_effect = wait
-        self.reader.read.side_effect = ["流寇等级20","胜券在握","出征10"]
-        with rule_session(replace(load_rules(),reward_recheck_seconds=30)), \
+        # The early shortage probe sees no toast before the victory check.
+        self.reader.read.side_effect = ["流寇等级20", *(["推荐战力:2150000"]*6), "流寇等级20","","胜券在握","出征10"]
+        self.enterContext(patch("bandit_formation.minimize",side_effect=ReportRetry("配兵读数变化")))
+        def reinforce(*args):
+            self.assertTrue(args[-1](world))
+            return world
+        resumed = self.enterContext(patch("bandit_formation.reinforce",side_effect=reinforce))
+        with rule_session(replace(load_rules(),reward_recheck_seconds=30,bandit_confirm_progress=True,bandit_keep_formation=False)), \
                 patch("quest.time.monotonic",side_effect=lambda:clock), patch("quest.read_task",side_effect=read) as scan, \
                 patch("quest.queue_count", side_effect=["1/3","1/3","3/3","2/3","2/3"]), \
                 patch("quest.wait_profile",return_value=world), patch("quest.stamina",return_value=200), \
@@ -297,5 +375,6 @@ class ReportRecoveryTests(TestCase):
             hunt(task,self.phone,rules,self.stop,self.log,lambda:world,
                  lambda *args:True,Mock(),self.assertTrue,self.reader)
         self.assertEqual(scan.call_count,3)
+        resumed.assert_called_once()
         rules.reserve.assert_called_once()
         rules.confirm_dispatch.assert_called_once()

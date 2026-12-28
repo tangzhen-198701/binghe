@@ -120,6 +120,19 @@ class TownQueueTests(unittest.TestCase):
                 self.reader.labels.return_value = self.numbered(*states)
                 self.assertEqual(_read_panel(self.reader,self.drawer[180:590,:233])[1], expected)
 
+    def test_white_timer_only_counts_a_numbered_busy_row(self):
+        panel = self.drawer[180:590,:233]
+        self.reader.labels.return_value = self.numbered("乱码","空闲中","点击解锁")
+        for value,result in [("00:40:28",(1,2)),("00:60:00",None),("空闲中",None)]:
+            self.reader.read.side_effect = lambda im,box,*args: value if im.ndim == 2 else ""
+            self.assertEqual(_read_panel(self.reader,panel)[1],result)
+
+    def test_merged_march_title_and_status(self):
+        rows = self.numbered("采集中","点击解锁")
+        for title, result in [("出征队列1采集中",(1,1)),("出征队列2采集中",None),("出征队列1未知",None)]:
+            self.reader.labels.return_value = rows[:3]+[(title,116,236)]+rows[5:]
+            self.assertEqual(_read_panel(self.reader,self.drawer[180:590,:233])[1],result)
+
     def test_numbered_rows_require_unbroken_sequence_and_a_single_section(self):
         panel = self.drawer[180:590,:233]
         rows = self.numbered("空闲中","空闲中","点击解锁")

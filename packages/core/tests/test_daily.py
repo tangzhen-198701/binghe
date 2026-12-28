@@ -12,13 +12,45 @@ from daily_policy import amount, can_buy, can_fight, next_troops, queue_delay, s
 
 
 class DailyPolicyTests(unittest.TestCase):
+    def test_daily_includes_building_in_shared_report_objectives(self):
+        from daily import daily_objectives
+        from gameplay import current_rules
+        d = Mock(queue_database=":memory:")
+        d.menu.return_value = True
+        d.scan.return_value = {"每日任务": (220,)}
+        with patch("quest.read_task",return_value=[]) as scan:
+            daily_objectives(d,current_rules())
+        task = scan.call_args.kwargs["main"]
+        self.assertIn("建筑",task.policy.main_objectives)
+        d.tap.assert_called_once_with(200,260,3)
+
+    def test_resource_heading_resampled_with_selected_pointer(self):
+        from quest import reference
+        d = Daily.__new__(Daily)
+        d.refs = {61:reference("daily/61")}
+        d.last = cv2.resize(cv2.resize(d.refs[61],(721,1280)),(476,846),interpolation=cv2.INTER_AREA)
+        d.last[674:679] = 0
+        d.last[674:679,189:200] = (180,215,240)
+        with patch("quest.match_icon",return_value=None):
+            self.assertTrue(d.selected_resource("农舍"))
+            self.assertFalse(d.selected_resource("伐木场"))
+            d.last[468:517] = 0
+            self.assertFalse(d.selected_resource("农舍"))
+
+    def test_gather_count_title_with_progress(self):
+        from daily import GATHER_COUNT
+        for text in ("采集4次", "采集4次0/4", "采集12次12/12"):
+            self.assertIsNotNone(GATHER_COUNT.fullmatch(text))
+        for text in ("采集4次0/5", "采集4次0/", "采集250000单位的木材0/250000"):
+            self.assertIsNone(GATHER_COUNT.fullmatch(text))
+
     def test_money(self):
         self.assertEqual(amount("2.1万"),21000)
         self.assertIsNone(amount("?2000"))
 
     def test_limits(self):
         self.assertFalse(can_buy(5199,0,200,0,0,4,True))
-        self.assertTrue(can_buy(5200,0,200,0,0,4,True))
+        self.assertFalse(can_buy(5200,0,200,0,0,4,True))
         self.assertFalse(can_buy(9000,0,200,4,800,1,True))
         self.assertFalse(can_buy(9000,0,200,0,0,4,False))
 
@@ -45,6 +77,20 @@ class DailyPolicyTests(unittest.TestCase):
 
 
 class GatheringListTests(unittest.TestCase):
+    def test_missing_search_defers_without_sending(self):
+        from daily import GatherUnavailable
+        from quest import ReportRetry
+        d = self.daily
+        d.handoff = True
+        d.browser = Mock(mode="background")
+        d.home = Mock(return_value=True)
+        d.gather_slot = Mock(side_effect=AssertionError("unexpected queue check"))
+        d.leave_resource = Mock()
+        with patch("quest.enter_world"), patch("quest.open_search",side_effect=ReportRetry("未找到搜索入口")), self.assertRaises(GatherUnavailable):
+            d.gather("农舍")
+        d.leave_resource.assert_called_once_with(None)
+        d.tap.assert_not_called()
+
     def test_resource_search_rechecks_the_level_before_using_the_common_button(self):
         from quest import reference
         d = self.daily
@@ -72,10 +118,11 @@ class GatheringListTests(unittest.TestCase):
 
     def test_gathering_never_records_or_dispatches_when_formation_changes(self):
         d = self.daily
+        d.frame.return_value = np.zeros((846,476,3), dtype=np.uint8)
         d.record = Mock()
         d.count = Mock(return_value=0)
         d.hit = Mock(return_value=True)
-        valid = ["农舍", "军队容量:600/800", "出征"]
+        valid = ["农舍", "军队容量·600/800", "出征"]
         for changed in (["煤矿"], ["农舍", "军队容量:0/800"], ["农舍", "军队容量:810/800"],
                         ["农舍", "军队容量:600/800", "出征10"]):
             with self.subTest(changed=changed), self.assertRaises(Pause):
@@ -86,6 +133,18 @@ class GatheringListTests(unittest.TestCase):
         d.reader.read.side_effect = valid * 2
         d.dispatch_gathering("农舍")
         d.record.assert_called_once_with("农舍")
+        d.tap.assert_called_once()
+
+    def test_wood_capacity_rereads_fused_digits_before_dispatch(self):
+        d = self.daily
+        d.frame.return_value = np.zeros((846,476,3), dtype=np.uint8)
+        d.record = Mock()
+        d.count = Mock(return_value=0)
+        d.hit = Mock(return_value=True)
+        readings = ["伐木场","军队容量:19m6/80400","·19m6/80400","·19016/80400","出征"]
+        d.reader.read.side_effect = readings * 2
+        d.dispatch_gathering("伐木场")
+        d.record.assert_called_once_with("伐木场")
         d.tap.assert_called_once()
 
     def test_gathering_uses_same_world_and_queue_checks_as_report(self):
@@ -143,8 +202,81 @@ class GatheringListTests(unittest.TestCase):
             return {261:food, 369:food, 477:food, 585:coal, 290:coal, 398:wood}[box[1]]
         d.reader.read.side_effect = read
         self.assertEqual(d.daily_rows(), [food, coal, wood])
+        notes = [c.args[0] for c in d.log.call_args_list if c.args[0].startswith("扫描明细")]
+        self.assertEqual(len(notes), 3)
+        self.assertIn("第2屏", notes[-1])
         self.assertEqual(d.browser.request.call_args_list, [call("scrollQuest")]*3)
         d.tap.assert_not_called()
+
+    def test_short_label_is_for_logs_only(self):
+        from report_goals import scan_label
+        reader = self.daily.reader
+        reader.read.side_effect = ["每日登录","每日登录","每日登录","日登录"]
+        self.assertEqual(scan_label(reader,self.daily.last,"",584),"每日登录")
+        self.assertEqual(scan_label(reader,self.daily.last,"",584),"")
+
+    def test_scan_logs_rows_before_leaving_and_does_not_dispatch(self):
+        d = self.daily
+        d.browser.mode = "preview"
+        d.frame.return_value = d.last
+        d.reader.read.side_effect = lambda im, box, *args: "日常任务" if box[0] == 172 else {
+            261:"同盟捐助20次18/20", 369:"未接入活动", 477:"采集100单位的木材3/100", 585:"采集4次"
+        }[box[1]]
+        d.daily_rows(resources={"煤矿"})
+        lines = [c.args[0] for c in d.log.call_args_list]
+        self.assertEqual(len(lines), 4)
+        for row, reason in zip(lines, ["18/20 · 未执行，本次仅扫描采集", "未匹配任务规则", "未选该资源", "不单独派遣"]):
+            self.assertIn("扫描明细 · 日常任务第1屏", row)
+            self.assertIn(reason, row)
+        d.tap.assert_not_called()
+
+    def test_late_offline_reward_blocks_daily_icon(self):
+        d = self.daily
+        d.home = d.in_city = Mock(return_value=True)
+        d.menu = lambda: d.tap.call_count == 2
+        d.frame.return_value = d.last
+        with patch("map_controls.daily_point", return_value=(30,455)), \
+             patch("quest.welcome", side_effect=[True,True,False]), \
+             patch("quest.control", return_value=(236,659)):
+            d.open_menu()
+        self.assertEqual(d.tap.call_args_list,[call(236,659,3),call(30,455)])
+
+    def test_daily_reopens_after_guide_swallowed_first_tap(self):
+        d = self.daily
+        d.home = d.in_city = Mock(return_value=True)
+        d.menu = lambda: d.tap.call_count == 2
+        d.frame.return_value = d.last
+        with patch("map_controls.daily_point", return_value=(30,455)):
+            d.open_menu()
+        self.assertEqual(d.tap.call_count,2)
+
+    def test_daily_navigation_invalidates_old_frame_before_scroll(self):
+        d = self.daily
+        d.frame.return_value = d.last
+        d.reader.read.side_effect = lambda image,box,*a: "日常任务" if box[0]==172 else {
+            261:"同盟捐助20次0/20",369:"完成3次普通招募1/3",477:"采集250000单位的木材37095/250000"
+        }.get(box[1],"研究1次科技0/1")
+        follow = Mock(return_value=True)
+        self.assertIsNone(d.daily_rows(follow))
+        self.assertEqual([row[0].kind for row in follow.call_args.args[1]],["同盟捐助","招募","科研"])
+        d.browser.request.assert_not_called()
+
+    def test_daily_completed_resource_tick_is_not_missing_progress(self):
+        image = self.page(160)
+        image[586:618,26:451] = (200,206,225)
+        cv2.polylines(image,[np.array([[394,654],[400,659],[411,649]])],False,(25,225,85),3)
+        self.daily.reader.read.return_value = "采集250000单位的食物"
+        self.assertEqual(list(self.daily.visible_daily_rows(image)),[])
+        self.assertIn("已显示完成",str(self.daily.log.call_args_list))
+        self.daily.tap.assert_not_called()
+
+    def test_wood_strip_without_matching_button_retries_unreadable_title(self):
+        image = self.page(160)
+        image[586:618,26:451] = (200,206,225)
+        wood = "采集250000单位的木材37095/250000"
+        self.daily.reader.read.side_effect = ["", "采集250000单位的木材37O95/250000", wood]
+        self.assertEqual(list(self.daily.visible_daily_rows(image)),[wood])
+        self.daily.tap.assert_not_called()
 
     def test_changed_tab_stops_before_other_actions(self):
         d = self.daily
@@ -165,6 +297,18 @@ class GatheringListTests(unittest.TestCase):
         d.browser.request.assert_called_once_with("scrollQuest")
         d.tap.assert_not_called()
 
+    def test_daily_uses_configured_scroll_limit(self):
+        from dataclasses import replace
+        from gameplay import current_rules,rule_session
+        d = self.daily
+        d.frame.side_effect = [self.page(201),self.page(220)] * 8
+        d.reader.read.return_value = "日常任务"
+        with rule_session(replace(current_rules(),report_scan_limit=8)):
+            with self.assertRaisesRegex(Pause, "8屏"):
+                d.daily_rows()
+        self.assertEqual(d.browser.request.call_count,7)
+        d.tap.assert_not_called()
+
     def test_unending_list_aborts_without_using_partial_results(self):
         d = self.daily
         d.frame.side_effect = [self.page(201), self.page(220)] * 8
@@ -175,6 +319,90 @@ class GatheringListTests(unittest.TestCase):
         d.tap.assert_not_called()
 
 
+class GatherExitTests(unittest.TestCase):
+    def test_retry_only_when_daily_title_and_close_stay_visible(self):
+        from daily import leave_gather_list
+        for title, expected in [("日常任务",2),("其他界面",1)]:
+            d = Mock()
+            d.menu.return_value = False
+            d.home.side_effect = [False,False,True]
+            d.reader.read.return_value = title
+            leave_gather_list(d)
+            self.assertEqual(d.guarded.call_count,expected)
+
+    def test_unknown_exit_never_dispatches_or_repeats_close(self):
+        from daily import leave_gather_list
+        d = Mock()
+        d.menu.return_value = d.home.return_value = d.hit.return_value = False
+        with self.assertRaisesRegex(Pause,"未确认返回地图"):
+            leave_gather_list(d)
+        d.guarded.assert_called_once()
+        d.gather.assert_not_called()
+
+
+class DailyCardTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("web_ready.wait_ready"))
+        self.enterContext(patch("home_actions.daily_entry"))
+        self.leave = self.enterContext(patch("daily.leave_daily"))
+        d = self.d = Mock(stop=None)
+        d.last = np.zeros((846,476,3),dtype=np.uint8)
+        d.in_city.return_value = False
+        d.home.return_value = True
+        d.arena_page.return_value = "演武场"
+        d.scan.side_effect = lambda target: Daily.scan(d, target)
+        d.visible_cards.return_value = {"每日任务": (351, True), "演武场": (559, False)}
+
+    def test_arena_precedes_gather_even_when_panel_times_out(self):
+        from quest import reference
+        d = self.d
+        # Replay the two offsets with a completed daily card and no arena stamp.
+        template = reference("daily/2")
+        d.refs = {2: template}
+        d.last = template.copy()
+        d.last[351:520] = template[391:560]
+        d.last[559:728] = template[598:767]
+        d.last[606:681,356:448] = 0
+        d.visible_cards.side_effect = lambda: Daily.visible_cards(d)
+        cards = Daily.visible_cards(d)
+        self.assertEqual(cards["每日任务"], (351, True))
+        self.assertEqual(cards["演武场"], (559, False))
+        d.daily_rows.side_effect = Pause("任务面板未就绪")
+        with self.assertRaisesRegex(Pause, "任务面板未就绪"):
+            run(d, False, ["农舍", "演武场"])
+        self.assertEqual(d.tap.call_args_list, [call(200,599,3), call(350,805,3), call(200,391,3)])
+        d.fight.assert_called_once_with()
+        self.leave.assert_called_once_with(d)
+        d.browser.request.assert_not_called()
+
+    def test_daily_cards_follow_horizontal_rounding(self):
+        from quest import reference
+        template = reference("daily/2")
+        self.d.refs = {2:template}
+        for dx in (-2,1,2):
+            self.d.last = template.copy()
+            self.d.last[558:727,20+dx:448+dx] = template[598:767,20:448]
+            self.assertEqual(Daily.visible_cards(self.d)["演武场"][0],558)
+
+    def test_completed_or_changed_card_never_clicked(self):
+        d = self.d
+        for first, second in [((559,True),(559,True)), ((559,False),(559,True)),
+                              ((559,False),(552,False)), ((559,False),None)]:
+            d.visible_cards.side_effect = [{"演武场":first}, {"演武场":second} if second else {}]
+            run(d, False, ["演武场"])
+            d.tap.assert_not_called()
+            d.fight.assert_not_called()
+
+    def test_partial_card_relocated_before_click(self):
+        d = self.d
+        d.last = np.zeros((846,476,3), np.uint8)
+        d.visible_cards.side_effect = [{"演武场":(650,False)}] + [{"演武场":(610,False)}]*2
+        run(d, False, ["演武场"])
+        self.assertEqual(d.tap.call_args_list[0], call(200,650,3))
+        d.fight.assert_called_once_with()
+        d.daily_rows.assert_not_called()
+
+
 class ArenaTests(unittest.TestCase):
     def setUp(self):
         from quest import reference
@@ -182,11 +410,62 @@ class ArenaTests(unittest.TestCase):
         self.d.refs = {10: reference("daily/10")}
         self.d.pending_battle.return_value = False
         self.d.check_free_arena.side_effect = lambda: Daily.check_free_arena(self.d)
+        self.d._arena_match.side_effect = lambda n, target: Daily._arena_match(self.d,n,target)
         self.d.arena_formation.side_effect = lambda: Daily.arena_formation(self.d)
         self.d.hit.side_effect = lambda n,*args: n != 11
         self.d.reader = Mock()
-        self.d.last = object()
+        self.d.last = reference("daily/7")
         self.d.reader.read.return_value = "今日剩余切磋次数:1"
+
+    def test_composited_counter_and_five_rows_choose_the_matching_blue_button(self):
+        d = self.d
+        d.reader.read.side_effect = ["今日剩余切磋次数:5]", "今日剩余切磋次数:5",
+                                     "《日剩余切磋次数:5,", "今日剩余切磋次数：5"]
+        d.reader.arena_power.side_effect = [2573000,3617000,3529000,682000,350000,250000,
+                                            2573000,250000]
+        d.arena_frame.return_value = d.refs[10]
+        Daily.fight(d, single=True)
+        self.assertEqual([c.args[1] for c in d.reader.arena_power.call_args_list],
+                         [None,0,1,2,3,4,None,4])
+        d.report.assert_any_call("演武场 · 剩余 5 次，我方 257.3万，对手上限 237.3万，"
+                                 "列表 361.7万、352.9万、68.2万、35万、25万")
+        d.tap.assert_called_once_with(392,553,2)
+        d.guarded.assert_not_called()
+
+    def test_twenty_wan_boundary_uses_the_correct_row_without_reading_refresh(self):
+        d = self.d
+        d.reader.arena_power.side_effect = [2573000,2374000,2373000,3000000,None,None,2573000,2373000]
+        d.arena_frame.return_value = d.refs[10]
+        Daily.fight(d, single=True)
+        d.tap.assert_called_once_with(392,298,2)
+        self.assertTrue(all(c.args[1][1] < 170 for c in d.reader.read.call_args_list))
+        d.guarded.assert_not_called()
+
+    def test_count_retries_only_the_counter_and_rejects_refresh_or_price(self):
+        d = self.d
+        d.reader.read.side_effect = ["今日剩余切磋次数:5", "", "今日剩余切蹉次数5"]
+        self.assertEqual(d.check_free_arena(),5)
+        self.assertTrue(all(c.args[1][1] < 170 for c in d.reader.read.call_args_list))
+        d.reader.read.side_effect = ["今日剩余切蹉次数:5", "今日剩东切磋次数:5", "今日剩余切磋次数:5"]
+        self.assertEqual(d.check_free_arena(),5)
+        self.assertEqual(d.reader.read.call_args.args[1], (147,137,152,31))
+        for bad in ("免费刷新(0/5)", "5", "今日剩余切磋次数:51", "今日剩余切磋次数:6",
+                    "购买切磋次数:5", "今日剩余切磋次数:5/5"):
+            d.reader.read.side_effect = [bad,bad]
+            with self.subTest(bad=bad), self.assertRaisesRegex(Pause,"免费次数"):
+                d.check_free_arena()
+
+    def test_count_change_or_disabled_button_prevents_selection(self):
+        from quest import reference
+        d = self.d
+        for count, image in [(4,7),(5,11)]:
+            d.last = reference(f"daily/{image}")
+            d.reader.read.side_effect = ["今日剩余切磋次数:5"]*2 + [f"今日剩余切磋次数:{count}"]*2
+            d.reader.arena_power.side_effect = [2573000,2373001,2373000,None,None,None,2573000,2373000]
+            with self.subTest(count=count), self.assertRaisesRegex(Pause,"免费次数变化|切磋按钮"):
+                Daily.fight(d)
+        d.tap.assert_not_called()
+        d._click.assert_not_called()
 
     def test_missing_conflicting_or_zero_attempt_counts_never_tap(self):
         for first, second in (("", ""), ("今日剩余切磋次数:0",)*2,
@@ -198,18 +477,18 @@ class ArenaTests(unittest.TestCase):
         self.d.tap.assert_not_called()
 
     def test_only_weakest_eligible_opponent_can_be_confirmed(self):
-        self.d.reader.money.side_effect = [2200000, 2400000, None, 2000000, 1900000, None,
-                                          2200000, 1900000]
+        self.d.reader.arena_power.side_effect = [2200000, 2400000, None, 2000000, 1900000, None,
+                                                2200000, 1900000]
         self.d.arena_frame.return_value = self.d.refs[10]
-        Daily.fight(self.d)
+        Daily.fight(self.d, single=True)
         self.d.tap.assert_called_once_with(392, 213+3*85, 2)
         self.d._click.assert_called_once_with(334,806)
         self.d.record.assert_called_once_with("切磋")
         self.d.exit_arena_result.assert_called_once_with(self.d.record.return_value)
 
     def test_changed_opponent_stops_before_battle(self):
-        self.d.reader.money.side_effect = [2200000, 1900000, None, None, None, None,
-                                          2200000, 2400000]
+        self.d.reader.arena_power.side_effect = [2200000, 1900000, None, None, None, None,
+                                                2200000, 2400000]
         with self.assertRaisesRegex(Pause, "战力"):
             Daily.fight(self.d)
         self.d.record.assert_not_called()
@@ -221,16 +500,30 @@ class ArenaTests(unittest.TestCase):
             d=self.d
             d.last=reference("daily/7")
             d.hit.side_effect=lambda n,*args: n not in (7,11)
-            d.reader.money.side_effect=[2200000,1900000,None,None,None,None,2200000,1900000]
+            d.reader.arena_power.side_effect=[2200000,1900000,None,None,None,None,2200000,1900000]
             d.reader.read.side_effect=lambda im,box,*a: label if box[0]==349 else "今日剩余切磋次数:1"
             d.arena_frame.return_value=d.refs[10]
             if expected:
-                Daily.fight(d)
+                Daily.fight(d, single=True)
                 d.tap.assert_called_once_with(392,213,2)
             else:
                 with self.assertRaisesRegex(Pause,"切磋按钮"):
                     Daily.fight(d)
                 d.tap.assert_not_called()
+
+    def test_resume_from_rankings_and_respect_preview(self):
+        d = self.d
+        d.stop, d.browser, d.log = None, Mock(mode="background"), Mock()
+        d.home.return_value = d.menu.return_value = False
+        d.arena_page.return_value = "演武场"
+        d.arena_list.side_effect = [False, False, True]
+        with patch("web_ready.wait_ready"), patch("daily.arena_result", return_value=False):
+            run(d, True, ["演武场"])
+            d.tap.assert_not_called()
+            d.fight.assert_not_called()
+            run(d, False, ["演武场"])
+        d.tap.assert_called_once_with(350,805,3)
+        d.fight.assert_called_once_with()
 
     def test_resume_only_from_arena_list_and_respect_preview(self):
         d = self.d
@@ -248,8 +541,8 @@ class ArenaTests(unittest.TestCase):
         d.tap.assert_not_called()
 
     def test_one_frame_of_green_start_is_not_enough(self):
-        self.d.reader.money.side_effect = [2299000, 2452000, 2743000, 1767000, 1542000, 548000,
-                                          2299000, 548000]
+        self.d.reader.arena_power.side_effect = [2299000, 2452000, 2743000, 1767000, 1542000, 548000,
+                                                2299000, 548000]
         self.d.arena_formation.side_effect = [True] + [False]*11
         with self.assertRaisesRegex(Pause, "开始战斗"):
             Daily.fight(self.d)
@@ -258,6 +551,67 @@ class ArenaTests(unittest.TestCase):
 
 
 class ReportArenaTests(unittest.TestCase):
+    def test_small_arena_label_requires_list_and_matching_counts(self):
+        from quest import reference
+        class Frame(np.ndarray):
+            pass
+        d = Daily.__new__(Daily)
+        d.refs = {n:reference(f"daily/{n}") for n in (7,11)}
+        d.reader = Mock()
+        d.last = d.refs[7].copy().view(Frame)
+        d.last.source_pixels = cv2.resize(d.last,(280,496))
+        for tail in ("1","0","2","11","购买:1"):
+            d.reader.read.side_effect = ["令日剩余次:1","令日剩余切次:"+tail]
+            if tail=="1":
+                self.assertEqual(d.check_free_arena(),1)
+            else:
+                with self.assertRaises(Pause):
+                    d.check_free_arena()
+        d.last[142:167,150:282] = 0
+        d.reader.read.side_effect = ["令日剩余次:1"]*2
+        with self.assertRaises(Pause):
+            d.check_free_arena()
+
+    def test_scaled_arena_entry_and_list(self):
+        from daily import open_arena_list
+        d = self.d
+        def scaled(n):
+            small = cv2.resize(d.refs[n], (279,496), interpolation=cv2.INTER_AREA)
+            encoded = cv2.imencode(".webp", small, [cv2.IMWRITE_WEBP_QUALITY,80])[1]
+            return cv2.resize(cv2.imdecode(encoded,1), (476,846))
+        lobby, opponents = scaled(6), scaled(7)
+        d.last = lobby
+        self.assertEqual(d.arena_page(), "演武场")
+        d.last = opponents
+        self.assertEqual(d.arena_page(), "列表")
+        d.tap = Mock()
+        frames = iter([None, lobby, opponents, lobby, lobby, opponents])
+        def capture(delay):
+            d.last = next(frames)
+            if d.last is None:
+                d.last = np.zeros_like(lobby)
+            return d.last
+        d.arena_frame = capture
+        open_arena_list(d)
+        d.tap.assert_called_once_with(350,805,3)
+        self.assertIs(d.last, opponents)
+
+    def test_arena_entry_does_not_click_overlay_or_retry_input(self):
+        from daily import open_arena_list
+        d = self.d
+        d.arena_frame = Mock()
+        d.tap = Mock()
+        d.last = d.refs[6] // 2
+        with self.assertRaisesRegex(Pause, "未核实演武场"):
+            open_arena_list(d)
+        d.last = d.refs[7]
+        open_arena_list(d)
+        d.tap.assert_not_called()
+        d.last = d.refs[6]
+        with self.assertRaisesRegex(Pause, "不重复点击"):
+            open_arena_list(d)
+        d.tap.assert_called_once_with(350,805,3)
+
     def setUp(self):
         from quest import reference
         directory = Path(self.enterContext(TemporaryDirectory()))
@@ -267,12 +621,13 @@ class ReportArenaTests(unittest.TestCase):
         d.refs["formation"] = d.refs[8].copy()
         d.reader.read.side_effect = lambda image, box, *args: {
             (143,138,158,31): "今日剩余切磋次数:1",
+            (150,139,149,30): "今日剩余切磋次数:1",
             (172,67,136,46): "日常任务",
             (155,783,165,47): "点击任意位置退出",
             (154,689,174,45): "免费刷新(0/5)",
         }.get(box,"")
-        d.reader.money.side_effect = [2146000,2765000,2027000,1691000,908000,481000,
-                                      2146000,481000]
+        d.reader.arena_power.side_effect = [2146000,2765000,2027000,1691000,908000,481000,
+                                            2146000,481000]
         self.clicks = []
 
     def replay(self, *states, target=None):
@@ -287,6 +642,113 @@ class ReportArenaTests(unittest.TestCase):
         self.d.frame = frame
         return self.d.report_arena(target=target)
 
+    def daily_sequence(self, *states):
+        """Advance only on a click. Each returned list has its own count and opponents."""
+        d = self.d
+        pages = iter(states)
+        self.remaining = []
+
+        def advance():
+            page = next(pages)
+            if isinstance(page, tuple):
+                count, powers = page
+                self.remaining.append(count)
+                d.last = d.refs[11 if count == 0 else 7].copy()
+                d.reader.read.side_effect = lambda image, box, *args: (
+                    f"今日剩余切磋次数:{count}" if box[1] in (137,138,139) else "")
+                d.reader.arena_power.side_effect = lambda image, row: 2573000 if row is None else powers[row]
+            else:
+                d.last = d.refs[page]
+
+        def click(x,y):
+            self.clicks.append((x-484,y-182))
+            advance()
+
+        advance()
+        d.frame = lambda delay=0: d.last
+        d.browser.click.side_effect = click
+
+    def test_daily_uses_five_free_attempts_and_leaves_only_after_zero(self):
+        from daily import run_daily_arena
+        d = self.d
+        d.scan = Mock(return_value={"演武场":(559,False)})
+        d.menu = Mock(return_value=False)
+        self.daily_sequence(15,6,
+            (5,[3617000,3529000,682000,350000,250000]),8,10,10,
+            (4,[2201000,2547000,1969000,993000,1619000]),8,10,
+            (3,[350000,250000,3617000,3529000,682000]),8,10,
+            (2,[2374000,2380000,2373000,2600000,2700000]),8,10,
+            (1,[682000,2700000,2374000,2547000,1619000]),8,10,
+            (0,[]),6,15)
+        with patch("town_queue.queue_map",side_effect=lambda im: im is d.refs[15]):
+            run_daily_arena(d,resume_gather=True)
+        self.assertEqual(self.remaining,[5,4,3,2,1,0])
+        self.assertEqual([y for x,y in self.clicks if x==392],[553,468,298,383,213])
+        self.assertEqual(self.clicks.count((334,806)),5)
+        self.assertEqual(self.clicks.count((236,734)),6)
+        self.assertEqual(self.clicks[-2:],[(439,112),(50,811)])
+        self.assertEqual(len(self.clicks),20)
+        self.assertEqual(d.count("切磋"),5)
+        self.assertFalse(d.pending_battle())
+        self.assertEqual(d.count("refresh"),0)
+        d.log.assert_any_call("演武场 · 剩余 0 次，今日免费切磋已用完")
+
+    def test_daily_unchanged_increased_unreadable_or_skipped_counts_do_not_repeat(self):
+        for after in (4,5,"?",2):
+            self.clicks.clear()
+            self.daily_sequence((4,[250000]*5),8,10,(after,[]))
+            with self.subTest(after=after), self.assertRaisesRegex(Pause,"次数"):
+                self.d.fight()
+            self.assertEqual(self.clicks,[(392,213),(334,806),(236,734)])
+
+    def test_daily_reopens_verified_arena_after_result_and_rechecks_power(self):
+        self.daily_sequence((2,[250000]*5),8,10,6,(1,[2700000]*4+[682000]),8,10,(0,[]))
+        self.assertTrue(self.d.fight())
+        self.assertEqual(self.clicks,[(392,213),(334,806),(236,734),(350,805),
+                                      (392,553),(334,806),(236,734)])
+
+    def test_daily_waits_out_stale_count_and_never_reopens_after_last_attempt(self):
+        d = self.d
+        self.daily_sequence((2,[250000]*5),8,10,(1,[350000]*5),8,10,6)
+        read = d.check_free_arena
+        stale = [2,2]
+        def delayed(**kwargs):
+            if kwargs.get("allow_zero") and stale:
+                return stale.pop()
+            return read(**kwargs)
+        d.check_free_arena = delayed
+        self.assertTrue(d.fight())
+        self.assertFalse(stale)
+        self.assertEqual(self.clicks,[(392,213),(334,806),(236,734)]*2)
+
+    def test_daily_stop_or_ambiguous_history_prevents_another_attempt(self):
+        d = self.d
+        self.daily_sequence((3,[250000]*5),8,10,(2,[]))
+        with patch.object(d,"next_arena_count",side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            d.fight()
+        self.assertEqual(self.clicks,[(392,213),(334,806),(236,734)])
+        self.clicks.clear()
+        self.daily_sequence((2,[250000]*5),8,6)
+        with patch.object(d,"verify_arena_history",return_value=False), patch.object(d,"next_arena_count") as after:
+            self.assertFalse(d.fight())
+            after.assert_not_called()
+        self.assertTrue(d.pending_battle())
+        self.assertEqual(self.clicks,[(392,213),(334,806)])
+
+    def test_daily_can_stop_after_one_or_when_no_safe_opponent_remains(self):
+        from dataclasses import replace
+        from gameplay import current_rules, rule_session
+        for enabled in (False,True):
+            self.clicks.clear()
+            self.daily_sequence((5,[250000]*5),8,10,(4,[2374000]*5))
+            with rule_session(replace(current_rules(),arena_use_all_free=enabled,arena_free_refresh_limit=0)):
+                if enabled:
+                    with self.assertRaisesRegex(Pause,"免费刷新"):
+                        self.d.fight()
+                else:
+                    self.assertTrue(self.d.fight())
+            self.assertEqual(self.clicks,[(392,213),(334,806),(236,734)])
+
     def test_report_threshold_tracks_only_this_confirmed_goal_today(self):
         from dataclasses import replace
         from gameplay import current_rules, rule_session
@@ -295,7 +757,7 @@ class ReportArenaTests(unittest.TestCase):
         target = ("支线任务", goal)
         d = self.d
         def powers(gap):
-            d.reader.money.side_effect = [2200000]+[2200000-gap]*5+[2200000,2200000-gap]
+            d.reader.arena_power.side_effect = [2200000]+[2200000-gap]*5+[2200000,2200000-gap]
         powers(200000)
         self.assertTrue(self.replay(7,8,10,7,6,15,target=target))
         self.assertFalse(d.arena_retry)
@@ -399,7 +861,7 @@ class ReportArenaTests(unittest.TestCase):
     def test_no_refresh_when_policy_disallows_it(self):
         from dataclasses import replace
         from gameplay import current_rules, rule_session
-        self.d.reader.money.side_effect = [2200000]+[2400000]*5
+        self.d.reader.arena_power.side_effect = [2200000]+[2400000]*5
         with rule_session(replace(current_rules(),arena_free_refresh_limit=0)):
             self.assertFalse(self.replay(7,6,15))
         self.assertEqual(self.clicks, [(439,112),(50,811)])
@@ -407,11 +869,11 @@ class ReportArenaTests(unittest.TestCase):
 
     def test_missing_title_and_placeholder_powers_use_list_only(self):
         self.d.refs["formation"][:65] = 0
-        self.d.reader.money.side_effect = [2358000,2713000,2663000,3183000,1681000,209000,
-                                          2358000,209000]
+        self.d.reader.arena_power.side_effect = [2358000,2713000,2663000,3183000,1681000,209000,
+                                                2358000,209000]
         self.assertTrue(self.replay(7,"formation",10,11,6,15))
         self.assertEqual(self.clicks[:3], [(392,553),(334,806),(236,734)])
-        self.assertTrue(all(args[0] is self.d.refs[7] for args, _ in self.d.reader.money.call_args_list))
+        self.assertTrue(all(args[0] is self.d.refs[7] for args, _ in self.d.reader.arena_power.call_args_list))
         self.assertEqual(self.d.count("切磋"), 1)
 
     def test_missing_green_start_leaves_formation_without_battle(self):
@@ -454,7 +916,7 @@ class ReportArenaTests(unittest.TestCase):
         self.assertEqual(self.clicks, [(236,734),(236,734),(439,112),(50,811),(448,90)])
         self.assertFalse(self.d.pending_battle())
         self.assertEqual(self.d.count("切磋"), 1)
-        self.d.reader.money.assert_not_called()
+        self.d.reader.arena_power.assert_not_called()
 
     def test_retry_disabled_does_not_resubmit_battle_or_exit(self):
         from dataclasses import replace
@@ -478,7 +940,7 @@ class ReportArenaTests(unittest.TestCase):
             d.last = frames(*args)
             return d.last
         d.frame = current
-        d.fight()
+        d.fight(single=True)
         self.assertFalse(d.pending_battle())
         self.assertEqual(d.browser.click.call_args_list,
                          [call(876,735),call(818,988),call(720,916)])
@@ -507,6 +969,42 @@ class ReaderTests(unittest.TestCase):
         with patch("subprocess.Popen") as spawn:
             self.assertEqual(self.reader.read(self.frame, self.box, 1), "日常任务123")
         spawn.assert_not_called()
+
+    def test_arena_recognizes_decimal_and_whole_wan_in_separate_rows(self):
+        from quest import reference
+        image = reference("daily/7")
+        self.reader.read = Mock(side_effect=["2146万","214·6万","214,6万"])
+        self.assertEqual(self.reader.arena_power(image,None),2146000)
+        self.assertTrue(all(c.args[1][1] >= 645 for c in self.reader.read.call_args_list))
+        self.reader.read = Mock(return_value="217万")
+        self.assertEqual(self.reader.arena_power(reference("daily/11"),3),2170000)
+        self.reader.read = Mock(return_value="48.1万")
+        self.assertEqual(self.reader.arena_power(image,4),481000)
+
+    def test_small_opponent_rechecks_preserve_decimal_and_unit(self):
+        from quest import reference
+        class Frame(np.ndarray):
+            pass
+        im = reference("daily/7").copy().view(Frame)
+        im.source_pixels = cv2.resize(im,(280,496))
+        for raw,expected in (("48.1万",481000),("4.1万",None),("481万",None),("48.1",None)):
+            self.reader.read = Mock(side_effect=lambda frame,*args: "" if frame is im else raw)
+            self.assertEqual(self.reader.arena_power(im,4),expected)
+        self.reader.read = Mock(side_effect=[""]*7+["48.1万","46.1万"])
+        self.assertIsNone(self.reader.arena_power(im,4))
+
+    def test_arena_rejects_lost_digits_or_unit_and_conflicting_powers(self):
+        from quest import reference
+        image = reference("daily/7")
+        for raw in ("2146万","14.6万","214.6","2146","1218",""):
+            with self.subTest(raw=raw):
+                self.reader.read = Mock(return_value=raw)
+                self.assertIsNone(self.reader.arena_power(image,None))
+        self.reader.read = Mock(side_effect=["214.6万","214.8万"])
+        self.assertIsNone(self.reader.arena_power(image,None))
+        self.reader.read = Mock()
+        self.assertIsNone(self.reader.arena_power(np.zeros_like(image),None))
+        self.reader.read.assert_not_called()
 
     def test_ingot_balance_rejects_rounded_amounts_and_disagreement(self):
         self.reader.read = Mock(return_value="2.5万")

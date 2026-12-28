@@ -111,6 +111,166 @@ class GoalNavigationTests(unittest.TestCase):
     def follow(self):
         return self.main.follow(self.phone,self.screen,self.title,self.candidates())
 
+    def test_training_and_arena_screenshot_rows(self):
+        self.main.policy = replace(self.main.policy, main_objectives=("训练","演武场"), train_troops=True)
+        self.main.build_db = Mock()
+        self.text = "训练100000位5级以上的步兵68177/100000"
+        with patch("troop_training.follow_training") as train:
+            self.assertTrue(self.follow())
+            goal = train.call_args.args[-1]
+            self.assertEqual((goal.camp,goal.level,goal.done,goal.total),("步兵营",5,68177,100000))
+            self.assertFalse(self.follow())
+            train.assert_called_once()
+            self.text = "训练30个弓兵0/30"
+            self.assertTrue(self.follow())
+            self.assertEqual(train.call_args.args[-1].camp,"弓兵营")
+            self.assertFalse(self.follow())
+            for text in ("训练30个弓兵30/30","训练30个弓兵0/31","训练30个步兵"):
+                self.assertIsNone(parse_goal(text))
+        self.text = "演武场胜利200场181/200"
+        self.assertTrue(self.follow())
+        self.daily.return_value.report_arena.assert_called_once_with(
+            target=("支线任务", Goal("演武场","演武场胜利200场",181,200)))
+        for text in ("训练100000位5级以上的步兵100000/100000","训练100000位5级以上的步兵68177/10000",
+                     "训练100000位5级以上的步兵","训练10位0级以上的骑兵2/10","训练10位5级以上的士兵1/10"):
+            self.assertIsNone(parse_goal(text))
+        self.assertEqual(parse_goal("训练10位5级以上的弓兵0/10").camp, "弓兵营")
+
+    def test_daily_failed_donation_then_free_recruit_research_and_wood(self):
+        from daily import daily_actions, daily_targets
+        d = Mock(reader=self.reader,stop=self.stop,log=self.log)
+        d.frame.side_effect = lambda *args: self.screen
+        d.scan.return_value = {"每日任务": (350, False)}
+        d.count.return_value = self.daily.return_value.count.return_value = 0
+        d.has_pending.return_value = False
+        self.title, self.screen = "日常任务", page(393)
+        policy = replace(current_rules(),main_objectives=("同盟捐助","招募","科研"))
+        follow = daily_actions(d,policy,policy.main_objectives)
+        pages = iter(["同盟捐助20次0/20","完成3次普通招募2/3","研究1次科技0/1","研究1次科技1/1"])
+        def read_rows(action, resources):
+            self.assertEqual(resources, {"伐木场"})
+            self.text = next(pages)
+            if action(self.screen,self.candidates()):
+                return None
+            return ["采集250000单位的木材37095/250000"]
+        d.daily_rows.side_effect = read_rows
+        with patch("alliance_daily.report_donation",return_value=False) as donate, \
+             patch("recruitment.recruit") as recruit, patch("research.accelerate",return_value=8) as use, \
+             patch("research.Daily",return_value=self.daily.return_value), patch("daily.leave_gather_list"):
+            _, targets = daily_targets(d, {"伐木场"}, 3, policy, follow)
+        self.assertEqual(targets, ["伐木场"])
+        self.assertEqual(d.scan.call_count,4)
+        donate.assert_called_once()
+        recruit.assert_called_once()
+        use.assert_called_once()
+        self.daily.return_value.confirm.assert_called_once_with(8)
+
+    def test_daily_recovers_alliance_exit_once_before_resuming_scan(self):
+        from daily import daily_actions, Pause
+        d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
+        self.title, self.screen, self.text = "日常任务", page(393), "同盟捐助20次14/20"
+        policy = replace(current_rules(),main_objectives=("同盟捐助",))
+        with patch("return_path.restore_known",return_value=True) as restore, patch(
+                "alliance_daily.report_donation",side_effect=Pause("同盟 · 等待返回同盟首页")) as donate:
+            follow = daily_actions(d,policy,("同盟捐助",))
+            self.assertTrue(follow(self.screen,self.candidates()))
+            self.assertFalse(follow(self.screen,self.candidates()))
+            donate.assert_called_once()
+            restore.assert_called_once()
+
+    def test_daily_scan_handles_donation_then_recruit_once_on_fresh_pages(self):
+        from daily import daily_actions
+        d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
+        self.title, self.screen = "日常任务", page(393)
+        policy = replace(current_rules(), main_objectives=("同盟捐助","招募"))
+        follow = daily_actions(d,policy,("同盟捐助","招募"))
+        with patch("alliance_daily.report_donation") as donate, patch("recruitment.recruit") as recruit:
+            for text in ("同盟捐助20次0/20","完成3次普通招募1/3"):
+                self.text = text
+                self.assertTrue(follow(self.screen,self.candidates()))
+                self.assertFalse(follow(self.screen,self.candidates()))
+            donate.assert_called_once()
+            recruit.assert_called_once()
+            self.assertEqual(self.tap.call_count,2)
+
+    def test_same_round_daily_and_report_share_attempts_but_new_poll_can_recheck(self):
+        from daily import gather_round
+        self.title,self.text,self.screen = "日常任务","完成3次普通招募1/3",page(393)
+        self.main.policy = replace(self.main.policy,main_objectives=("招募",))
+        with patch("recruitment.recruit") as recruit:
+            with gather_round():
+                self.assertTrue(self.follow())
+                self.main.tried.clear()
+                self.assertFalse(self.follow())
+            self.main.tried.clear()
+            self.assertTrue(self.follow())
+            self.assertEqual(recruit.call_count,2)
+
+    def test_failed_daily_entry_leaves_one_report_retry(self):
+        from daily import gather_round, daily_actions
+        self.title,self.text,self.screen = "日常任务","同盟捐助20次0/20",page(393)
+        self.main.policy = replace(self.main.policy, main_objectives=("同盟捐助",))
+        d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
+        with gather_round(), patch("alliance_daily.report_donation", side_effect=[False, True]) as donate:
+            follow = daily_actions(d,self.main.policy,("同盟捐助",))
+            self.assertTrue(follow(self.screen,self.candidates()))
+            self.assertFalse(follow(self.screen,self.candidates()))
+            self.assertTrue(self.follow())
+            self.main.tried.clear()
+            self.assertFalse(self.follow())
+            self.assertEqual(donate.call_count,2)
+            self.assertNotIn("同盟捐助", self.main.tried)
+
+    def test_unstable_tree_before_leave_failure_allows_one_report_visit(self):
+        from daily import gather_round, daily_actions, Pause
+        self.title,self.text,self.screen = "日常任务","同盟捐助20次18/20",page(393)
+        self.main.policy = replace(self.main.policy,main_objectives=("同盟捐助",))
+        d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
+        def unstable(bot):
+            bot.donation_not_started = True
+            raise Pause("同盟 · 等待返回同盟首页")
+        with gather_round(), patch("return_path.restore_known",return_value=True), \
+                patch("alliance_daily.report_donation",side_effect=unstable) as donate:
+            follow = daily_actions(d,self.main.policy,("同盟捐助",))
+            self.assertTrue(follow(self.screen,self.candidates()))
+            self.assertFalse(follow(self.screen,self.candidates()))
+            donate.side_effect = None
+            donate.return_value = True
+            self.assertTrue(self.follow())
+            self.assertFalse(self.follow())
+            self.assertEqual(donate.call_count,2)
+
+    def test_daily_donation_requires_correct_progress_source_and_limit(self):
+        for text in ("同盟捐助20次20/20", "同盟捐助20次0/10", "同盟捐助20次",
+                     "同盟捐助20次21/20", "同盟捐助20次0/20领取"):
+            self.assertIsNone(parse_goal(text))
+        self.assertEqual(parse_goal("同盟捐助20次0/20"), Goal("同盟捐助", "同盟捐助20次", 0, 20))
+        self.text, self.screen = "同盟捐助20次19/20", page(393)
+        self.main.policy = replace(self.main.policy, main_objectives=("同盟捐助",))
+        self.assertFalse(self.follow())
+        self.title = "日常任务"
+        self.main.policy = replace(self.main.policy, alliance_donation_limit=0)
+        self.assertFalse(self.follow())
+        self.main.policy = replace(self.main.policy, alliance_donation_limit=20)
+        with patch("alliance_daily.report_donation") as run:
+            self.assertTrue(self.follow())
+            self.assertFalse(self.follow())
+            run.assert_called_once_with(self.daily.return_value)
+        self.tap.assert_called_once_with(400, 463, 3)
+
+    def test_recruit_only_from_incomplete_enabled_daily_row(self):
+        for suffix in ("3/3", "4/3", "0/4", "", "0/3领取"):
+            self.assertIsNone(parse_goal("完成3次普通招募" + suffix))
+        self.text, self.screen = "完成3次普通招募2/3", page(393)
+        self.main.policy = replace(self.main.policy, main_objectives=("招募",))
+        self.assertFalse(self.follow())
+        self.title = "日常任务"
+        with patch("recruitment.recruit") as run:
+            self.assertTrue(self.follow())
+            self.assertFalse(self.follow())
+            run.assert_called_once_with(self.main, self.daily.return_value)
+        self.tap.assert_called_once_with(400,463,3)
+
     def test_research_go_opens_acceleration_directly_and_pending_blocks_replay(self):
         self.title, self.text, self.screen = "日常任务","研究1次科技0/1",page(393)
         self.main.policy = replace(self.main.policy,main_objectives=("科研",))
@@ -147,7 +307,8 @@ class GoalNavigationTests(unittest.TestCase):
         self.title, self.screen = "日常任务", page(393)
         self.main.policy = replace(self.main.policy,main_objectives=("采集",),gather_limit=2)
         bot = self.daily.return_value
-        bot.count.side_effect = lambda name: int(name == "煤矿")
+        bot.count.side_effect = lambda name: int(name in ("煤矿","农舍"))
+        bot.has_pending.side_effect = lambda name: name == "煤矿"
         bot.report_gather.return_value = True
         for name, expected in (("煤",False),("食物",True),("食物",False),("铁",True),("木材",False)):
             self.text = f"采集75000单位的{name}0/75000"
@@ -169,11 +330,35 @@ class GoalNavigationTests(unittest.TestCase):
         self.tap.assert_not_called()
         self.daily.assert_not_called()
 
+    def test_uncertain_gather_reserves_budget_and_other_resource_requires_verified_slot(self):
+        self.title,self.screen = "日常任务",page(393)
+        bot = self.daily.return_value
+        bot.count.return_value = 0
+        bot.has_pending.side_effect = lambda name: name == "农舍"
+        for count,enabled,wood in (("1/4",True,True),(None,True,False),("1/4",False,False)):
+            self.main.tried.clear()
+            self.main.gather_tried.clear()
+            self.main.gather_pending.clear()
+            self.main.gather_sent = 0
+            self.main.policy = replace(self.main.policy,main_objectives=("采集",),gather_limit=2,
+                                       gather_continue_after_pending=enabled)
+            bot.report_gather.reset_mock()
+            bot.report_gather.side_effect = [None,True]
+            with patch("quest.available_world_march",return_value=count) as queue:
+                for name,expected in (("食物",True),("食物",False),("木材",wood),("煤",False)):
+                    self.text = f"采集75000单位的{name}0/75000"
+                    self.assertEqual(self.follow(),expected)
+                self.assertEqual(queue.call_count,int(enabled))
+            self.assertIn("农舍",self.main.gather_pending)
+            self.assertEqual(self.main.gather_sent,1+int(wood))
+            self.assertEqual([c.args[0] for c in bot.report_gather.call_args_list],
+                             ["农舍","伐木场"] if wood else ["农舍"])
+
     def test_campaign_and_equipment_are_separate_and_honor_material_preference(self):
         self.screen, self.text = page(410), "讨伐通过35一10关349/350"
         self.assertTrue(self.follow())
         self.main.campaign.assert_called_once_with()
-        self.screen, self.text = page(396), "拥有2件20级传奇装备1/2"
+        self.screen, self.text = page(396), "拥有2件20级普通装备1/2"
         self.main.preferences.allow_equipment_fodder = False
         self.assertFalse(self.follow())
         self.improve.assert_not_called()
@@ -257,6 +442,40 @@ class GoalNavigationTests(unittest.TestCase):
         self.assertIs(self.screen,city)
         self.assertGreater(self.phone.request.call_count, 0)
 
+    def test_recover_one_failed_objective_without_replaying_it(self):
+        from quest import ReportRetry
+        self.main.recover_map = Mock()
+        self.daily.return_value.report_arena.side_effect = ReportRetry("页面未返回")
+        self.scan()
+        self.assertEqual(self.actions.count((400,682)), 1)
+        self.main.recover_map.assert_called_once_with(wait_queue=False)
+
+    def test_daily_hero_and_guided_star(self):
+        self.title = "日常任务"
+        self.main.policy = replace(self.main.policy, main_objectives=("武将","升星"))
+        self.main.hero = Mock()
+        self.text = "将1名武将升级到65级0/1"
+        self.assertTrue(self.follow())
+        self.main.hero.assert_called_once_with(1,65)
+        self.text = "培养3个武将至4星2/3"
+        with patch("guided_star.promote") as promote:
+            self.assertTrue(self.follow())
+            promote.assert_called_once_with(self.main,self.daily.return_value,4)
+            self.assertFalse(self.follow())
+        self.assertIsNone(parse_goal("培养3个武将至4星2/4"))
+        self.assertIsNone(parse_goal("培养3个武将至6星2/3"))
+
+    def test_hero_and_equipment_visible_after_pinned_build(self):
+        self.main.attempted = True
+        self.main.policy = replace(self.main.policy, main_objectives=("武将", "武器"))
+        self.main.hero = Mock()
+        self.text = "将1名武将提升至65级0/1"
+        self.assertTrue(self.follow())
+        self.main.hero.assert_called_once_with(1, 65)
+        self.text = "拥有4件20级传奇装备3/4"
+        self.assertFalse(self.follow())
+        self.improve.assert_not_called()
+
     def test_scroll_then_reopen_and_rescan_without_repeating_battle(self):
         self.daily.return_value.report_arena.return_value = False
         self.scan()
@@ -265,6 +484,18 @@ class GoalNavigationTests(unittest.TestCase):
         self.daily.return_value.report_arena.assert_called_once_with(
             target=("支线任务",parse_goal(self.text)))
         self.log.assert_any_call("支线任务 · 演武场胜利130场 121/130")
+        self.log.assert_any_call("扫描明细 · 支线任务第2屏 · 演武场胜利130场 121/130 · 已核实同行前往，开始尝试，结果见动作日志")
+
+    def test_scan_records_pinned_and_skipped_side_rows(self):
+        self.text = "拥有4件20级传奇装备3/4"
+        original = self.read
+        self.reader.read.side_effect = lambda im,box,*a: (
+            "铁矿等级达到21级20/21" if self.title == "主线任务" and box == (12,148,455,40)
+            else original(im,box,*a))
+        self.scan()
+        self.log.assert_any_call("扫描明细 · 主线任务第1屏 · 铁矿等级达到21级20/21 · 未执行，本次未启用")
+        self.log.assert_any_call("扫描明细 · 支线任务第2屏 · 拥有4件20级传奇装备 3/4 · 未执行，跳过传奇装备持有任务")
+        self.assertNotIn((400,682),self.actions)
 
     def test_same_counter_after_confirmed_battle_retries_once_then_rescans(self):
         daily = self.daily.return_value

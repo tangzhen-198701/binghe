@@ -87,7 +87,7 @@ class ReportView:
 
 @home_session()
 def run_rogue(t,phone,v,rules,stop,log,dry):
-    from home_actions import check_home, gift_result
+    from home_actions import check_home, gift_result, MutualHelp
     from quest import (ReportRetry, active_plus, exit_city, open_search, control,
                        dismiss_search, search_panel, town_button)
     from datetime import date
@@ -133,11 +133,16 @@ def run_rogue(t,phone,v,rules,stop,log,dry):
     guard = PromotionGuard() if not dry and t.get("raid3") and current_rules().dismiss_promotions else None
     return_from_mall = not dry and t.get("raid3") and current_rules().return_from_mall
 
+    # Let the initial welcome/gift flow settle and handle its own handshake.
+    mutual_help = None
+
     def report_frame(reader):
         from map_controls import mall_back_point
         image = frame()
         if guard:
             image = guard.clear(image, reader, frame, view.click, stop, log)
+        if mutual_help:
+            image = mutual_help.check(image, reader, frame, view.click, stop, log)
         if return_from_mall and (point := mall_back_point(image)):
             from browser_connection import PageLoading
             if stop.wait(.4):
@@ -211,6 +216,9 @@ def run_rogue(t,phone,v,rules,stop,log,dry):
                         im = report_frame(reader)
                     if not dry and t.get("raid3"):
                         im = check_home(im, lambda: report_frame(reader), tap, stop, log, entry=True)
+                    if not dry:
+                        mutual_help = MutualHelp()
+                        im = mutual_help.check(im, reader, frame, view.click, stop, log)
                     if exit_city(im):
                         from building_memory import on_city
                         on_city(reader, im, log, dry)

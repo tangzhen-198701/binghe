@@ -18,8 +18,25 @@ class ReportRetry(RuntimeError):
     """Recheck the map or objective without replaying any previous action."""
 
 
+class TroopShortage(ReportRetry):
+    """The game explicitly reported a shortage before dispatch."""
+
+
+def check_troop_shortage(reader, image):
+    # A free march slot and a zero-power lineup say nothing about reserves.
+    text = reader.read(image, (0, 100, 476, 660), 2)
+    if isinstance(text, str) and "兵员不足" in re.sub(r"\s+", "", text):
+        raise TroopShortage("流寇 · 当前兵员不足，本轮不出征，下轮重新核实")
+
+
 class IncompleteReport(RuntimeError):
     """The page limit was reached without enough evidence to act on a partial list."""
+
+
+@lru_cache(None)
+def game_sample(name):
+    data = Path(__file__).with_name("beacon_assets") / (name + ".png")
+    return cv2.imdecode(np.fromfile(data, np.uint8), cv2.IMREAD_COLOR)
 
 
 @lru_cache(None)
@@ -74,10 +91,25 @@ def return_to_town(image, frame, tap, stop, log):
         raise InterruptedError
     log("地图 · 点击右下角城镇，回城核对奏报和队列")
     tap(*fresh, 3)
-    for _ in range(10):
+    from town_queue import is_drawer_open, queue_map
+    # A search tutorial can consume the first navigation tap. Never retry
+    # through a transition, an open panel, or an unverified map.
+    retry = bool(guided_search_hint(current))
+    for index in range(10):
         current = frame()
         if exit_city(current) and not town_button(current):
             return current
+        if retry:
+            point = town_point(current)
+            retry = (point is not None and max(abs(a-b) for a,b in zip(point,fresh)) <= 4
+                     and not search_panel(current) and not exit_city(current)
+                     and queue_map(current) == "城外" and not is_drawer_open(current))
+            if retry and index == 4:
+                if stop.is_set():
+                    raise InterruptedError
+                log("地图 · 搜索引导后连续五帧仍在城外，重试一次回城")
+                tap(*point, 3)
+                retry = False
         if stop.wait(1):
             raise InterruptedError
     raise ReportRetry("等待城内地图加载")
@@ -132,15 +164,24 @@ def search_button(im):
     # Soft text can survive a resize poorly. Require the entire blue button
     # plus both level controls in the same layout before accepting it.
     button = match_icon(im, panel[616:665,153:322], .85, scales)
-    if not button:
-        return None
-    x, y = button
-    for left in (52, 385):
-        cx, cy = x + left + 19 - 237, y - 77
-        region = im[max(0,cy-30):cy+30, max(0,cx-30):cx+30]
-        if not match_icon(region, panel[544:582,left:left+38], .8, scales):
-            return None
-    return button
+    if button:
+        x, y = button
+        for left in (52, 385):
+            cx, cy = x + left + 19 - 237, y - 77
+            region = im[max(0,cy-30):cy+30, max(0,cx-30):cx+30]
+            if not match_icon(region, panel[544:582,left:left+38], .8, scales):
+                break
+        else:
+            return button
+    # Resource search has a disabled minus at level 1. Require the full
+    # button and its own heading in the same sheet instead.
+    resource = reference("daily/24")
+    button = match_icon(im, resource[616:665,153:322], .80, scales)
+    if button:
+        x,y = button
+        header = im[max(0,y-185):max(0,y-116),max(0,x-205):x+205]
+        if match_icon(header,resource[477:508,99:377],.77,scales):
+            return button
 
 
 def search_panel(im):
@@ -151,9 +192,14 @@ def search_panel(im):
 def bandit_tab(image):
     # Resource collection can leave this carousel scrolled several cards to the right.
     label = reference("raid7")[764:788,17:63]
-    point = match_icon(image[753:798, :125], label, .85, (1,.97,1.03))
+    point = match_icon(image[753:798], label, .85, (1,.97,1.03))
     if point:
         return point[0], point[1]+753
+    # Limited events can occupy slot one. Match the entire mounted bandit
+    # tile including its label, then recheck the search heading after tapping.
+    tile = match_icon(image[690:799], game_sample("bandit_tab"), .91, (1,.97,1.03))
+    if tile:
+        return tile[0], tile[1]+690
 
 
 def reveal_bandit_tab(image, phone, frame, stop, log):
@@ -171,7 +217,24 @@ def reveal_bandit_tab(image, phone, frame, stop, log):
         if stop.wait(1):
             raise InterruptedError
         image = frame()
-    raise RuntimeError("未确认搜索面板中的流寇分类，停止点击")
+    raise ReportRetry("未确认搜索面板中的流寇分类，停止点击")
+
+
+def guided_search_hint(im):
+    # Require both the partly visible lens and a finger next to it. During
+    # the animation the finger can obscure the drawer chevron entirely.
+    partial = match_icon(im[315:553,:90], game_sample("search_hint"), .60, (1,))
+    if partial:
+        x, y = partial
+        region = im[315+y-22:315+y+70, x:x+90]
+        if any(match_icon(region, game_sample(key), .71, (1,))
+               for key in ("search_hand", "search_hand_mid", "search_hand_far",
+                           "guided_search_finger", "guided_search_near")):
+            return partial
+        from task_guides import near_target
+        if near_target(im,(x+14,315+y+14),38):
+            return partial
+    return None
 
 
 def search_icon(im, *, retry=False):
@@ -193,7 +256,26 @@ def search_icon(im, *, retry=False):
     if edge:
         x, y = edge
         return (x+12, y-1) if retry else (x+8, y-3)
+    # A quest's pointing hand can cover the exposed half of the lens.
+    # Require the world HUD and the lens behind the collapsed drawer.
+    if town_button(im):
+        hint = match_icon(im[315:553,:90], game_sample("search_hint"), .86, (1,))
+        if not hint:
+            hint = guided_search_hint(im)
+        if hint:
+            x, y = hint
+            return x + (18 if retry else 14), 315 + y + 14
     return None
+
+
+def bandit_victory_hd(im):
+    # The HD canvas renders this label differently from raid31. Keep the
+    # original OCR, target and cost checks in both callers.
+    text = im[748:768,352:420]
+    sample = game_sample("bandit_victory_hd")
+    return (text.shape == sample.shape
+            and cv2.matchTemplate(text, sample, cv2.TM_CCOEFF_NORMED)[0,0] >= .96
+            and cv2.absdiff(text, sample).mean() < 8)
 
 
 def active_plus(im):
@@ -212,7 +294,9 @@ def active_plus(im):
     return min(candidates, key=lambda p: p[1], default=None)
 
 
-def open_search(frame, tap, stop, delay, log=None):
+def open_search(frame, tap, stop, delay, log=None, *, extra_panel=None, march_reader=None):
+    from bandit_formation import march_header
+    header_closed = False
     exited = False
     collapses = searches = 0
     waiting = 0
@@ -220,13 +304,22 @@ def open_search(frame, tap, stop, delay, log=None):
         if stop.is_set():
             raise InterruptedError
         im = frame()
-        if search_panel(im):
+        if search_panel(im) or (extra_panel and extra_panel(im)):
             return im
         if waiting:
             waiting -= 1
+        elif (march_reader and not header_closed and town_button(im)
+              and (header := march_header(march_reader,im))):
+            if march_header(march_reader,frame()) != header:
+                continue
+            tap(*header,1)
+            header_closed = True
+            if log:
+                log("搜索 · 已点击行军标题收起列表，重新找搜索")
+            continue
         elif arrow := collapse_arrow(im):
             if collapses >= 2:
-                raise RuntimeError("队列伸缩栏仍展开，未点击被遮挡的搜索入口")
+                raise ReportRetry("队列伸缩栏仍展开，未点击被遮挡的搜索入口")
             if log:
                 log("搜索 · 识别到队列伸缩栏，点击向左箭头收起")
             tap(*arrow, 1)
@@ -250,7 +343,7 @@ def open_search(frame, tap, stop, delay, log=None):
         if stop.wait(1):
             raise InterruptedError
     if searches:
-        raise RuntimeError("点击放大镜后未确认搜索面板")
+        raise ReportRetry("点击放大镜后未确认搜索面板")
     raise ReportRetry("出城后未找到搜索入口" if exited else "未找到搜索入口或出城按钮")
 
 
@@ -377,12 +470,15 @@ def task_strips(image):
         yield (15,y-2,440,36), y + 70, (3, 4, 5)
 
 
-def rows(reader, image, other=None):
+def rows(reader, image, other=None, observe=None):
     for box, button_y, scales in task_strips(image):
+        label = ""
         for scale in scales:
             text = reader.read(image, box, scale)
+            label = label or text
             quest = parse_quest(text)
             if quest:
+                label = text
                 yield quest, button_y
                 break
             if other is not None and text and button_y <= 690:
@@ -390,10 +486,13 @@ def rows(reader, image, other=None):
                 goal = parse_goal(text)
                 if goal:
                     other.append((goal, box, button_y, scale))
+                    label = text
                     break
             if (button_y != 216 and text and '击败' not in text and '流寇' not in text
-                    and not (other is not None and re.search("武场|切磋|装备|武器|讨伐|采集|研究|科技", text))):
+                    and not (other is not None and re.search("居民|训练|级以上|武场|切磋|装备|武器|讨伐|采集|研究|科技|招募|捐助|武将|传奇装", text))):
                 break
+        if observe and (button_y == 216 or button_y >= 250):
+            observe(label, button_y)
 
 
 # These rectangles select samples from archived images only. Search the live frame.
@@ -412,8 +511,30 @@ CONTROL_SAMPLES = {
 
 def avatar_frame(image):
     """Locate the gold rim on the calibrated game view, excluding the portrait and red dot."""
+    return (_avatar_rim(image, reference("raid34")[14:77, 7:70])
+            or _avatar_rim(image, game_sample("avatar_ornate"))
+            or _floral_avatar(image))
+
+
+def _floral_avatar(image):
+    """Use the badge as anchor on the calibrated view, then require four lit edges."""
+    badge = match_icon(image[:110, :160], reference("raid34")[28:61, 73:113], .8, (1,))
+    if not badge:
+        return None
+    x, y = badge[0] - 55, badge[1]
+    if min(x, y) < 31:
+        return None
+    rim = image[y-31:y+32, x-31:x+32]
+    b, g, r = cv2.split(rim.astype(np.int16))
+    coral = (r > 205) & (r-g > 33) & (r-b > 38) & (g > 68)
+    edges = (coral[:6], coral[-6:], coral[:, :6], coral[:, -6:])
+    if min(edge.mean() for edge in edges) >= .4 and coral[8:-8, 8:-8].mean() < .3:
+        return x, y, 1
+    return None
+
+
+def _avatar_rim(image, rim):
     area = image[:155, :195]
-    rim = reference("raid34")[14:77, 7:70]
     mask = np.ones(rim.shape[:2], np.uint8)
     mask[5:-5, 5:-5] = 0
     mask[:17, -15:] = 0
@@ -475,6 +596,39 @@ def tap_clear_snow(image, tap, x, y):
         if night or cv2.absdiff(patch, day).mean() < 14:
             tap(x, y, 1.5)
             return
+        # Overlapping drawer and search controls can also open the sheet
+        # before any target has been selected.
+        from town_queue import drawer_handle
+        portrait = match_icon(image[76:158,92:175], reference("raid9")[78:156,94:173], .90, (1,))
+        sheet = search_panel(image)
+        yellow = cv2.inRange(patch, (0,190,207), (55,237,255))
+        bandit = (portrait and cv2.countNonZero(yellow) > 160 and (sheet or town_button(image))
+                  and match_icon(image[277:331,199:276], reference("raid9")[284:324,217:261], .88, (1,)))
+        # At dusk the same snow is pink. Require both card controls as
+        # well as uniform colour before using this additional background.
+        if (portrait and (sheet or town_button(image))
+                and patch.std(axis=(0,1)).max() < 7
+                and np.max(np.abs(patch.mean(axis=(0,1)) - (205,146,126))) < 10
+                and match_icon(image[277:331,199:276], reference("raid9")[284:324,217:261], .88, (1,))):
+            tap(x, y, 1.5)
+            return
+        if sheet and not portrait and drawer_handle(image):
+            # An expanded march list can cover both the original snow and
+            # magnifier. Stay between that list and the centered target.
+            for cy in (335,320,290):
+                snow = image[cy-14:cy+15,174:203]
+                if (snow.std(axis=(0,1)).max() < 7 and
+                        np.max(np.abs(snow.mean(axis=(0,1)) - (250,216,206))) < 12):
+                    tap(188,cy,1.5)
+                    return
+        if bandit or (sheet and not portrait and drawer_handle(image) and search_icon(image)):
+            snow = image[419:448,365:394]
+            # Day, night and dawn have different snow tints.
+            colours = (day.mean(axis=(0,1)), (194,130,108), (205,146,126), (202,135,137))
+            if (snow.std(axis=(0,1)).max() < 7 and
+                    any(np.max(np.abs(snow.mean(axis=(0,1)) - c)) < 10 for c in colours)):
+                tap(379,433,1.5)
+                return
     raise ReportRetry("未确认搜索目标左侧的空白区域，停止点击")
 
 
@@ -528,18 +682,55 @@ def reward_buttons(reader, image, title):
             yield box[0]+w//2, box[1]+h//2
 
 
-def task_page(reader, frame, tap, stop, title, after_claim=False):
+def report_title(reader, image):
+    titles = ("主线任务", "日常任务")
+    title = reader.read(image, (172,67,136,46))
+    if title == "剧情任务" and _report_controls(image, story=True):
+        return title
+    if title in titles:
+        return title
+    # The wide crop can include the decorative border. Never infer the
+    # active tab from the two labels at the bottom, which are always present.
+    source = getattr(image, "source_pixels", None)
+    if isinstance(source, np.ndarray) and source.ndim >= 2 and source.shape[1] < 476:
+        box = (187,70,102,36)
+        candidate = reader.read(image, box, 3)
+        if candidate in titles and reader.read(image, box, 4) == candidate:
+            return candidate
+
+
+def _report_controls(image, story=False):
+    # Recovery requires the two tabs and the close control in their own regions.
+    for name, left, top, right, bottom in (("close",420,64,476,113),
+                                          ("main",175 if story else 0,710,302,780),
+                                          ("daily",227,710,476,780)):
+        point = match_icon(image[top:bottom,left:right], reference("tab_"+name), .84, (1,.96,1.04))
+        if not point:
+            return
+        if name == "close":
+            close = (point[0]+left,point[1]+top)
+    return close
+
+
+def report_close(reader, image):
+    close = _report_controls(image)
+    if close and report_title(reader, image):
+        return close
+
+
+def task_page(reader, frame, tap, stop, title, after_claim=False, *, initial=None):
     for _ in range(12):
         if stop.is_set():
             raise InterruptedError
-        image = frame()
+        image = initial if initial is not None else frame()
+        initial = None
         if after_claim:
             more = match_icon(image[400:], reference("main_next"), .88, (1,.96,1.04))
             if more:
                 tap(more[0],more[1]+400,1.5)
                 after_claim = False
                 continue
-        if (reader.read(image,(172,67,136,46)) == title
+        if (report_title(reader,image) == title
                 and np.mean(image[310:690,:,1] > 180) > .2):
             return image
         if stop.wait(2):
@@ -547,10 +738,47 @@ def task_page(reader, frame, tap, stop, title, after_claim=False):
     raise ReportRetry("任务面板未就绪")
 
 
+def same_report_page(previous, region, before, current):
+    if previous is None:
+        return False
+    delta = cv2.absdiff(previous, region)
+    if delta.mean() < 2:
+        return True
+    # Minor resampling changes between browser and canvas captures. Ignore
+    # pinned headers, empty OCR and clipped rows when comparing scroll positions.
+    return (len(before) == len(current) >= 2 and len({t for t,_ in before}) >= 2
+            and all(t == u and abs(y-z) <= 3 for (t,y),(u,z) in zip(before,current))
+            and delta.mean() < 5 and np.percentile(delta,95) < 18)
+
+
 def task_list_view(image):
     # Average subpixel differences between canvas PNGs and browser crops.
     # Only the end-of-list comparison uses this thumbnail, never OCR or input.
     return cv2.resize(image[310:699,15:345], (55,65), interpolation=cv2.INTER_AREA)
+
+
+def wait_report_scroll(before, frame, stop):
+    """Shorten the settling delay only when a new list position has stopped moving."""
+    from sampling import frame_id, fresh_after
+    started = time.monotonic()
+    # A slow browser capture may itself take longer than the entire delay.
+    # Two probes are useful only when they can fit in the remaining budget.
+    if frame_id(before) is not None and (before.metadata.get("elapsed_ms") or 0) < 1250:
+        if stop.wait(.65):
+            raise InterruptedError
+        first = frame()
+        if fresh_after(before,first) and time.monotonic()-started < 1.95:
+            view = task_list_view(first)
+            if cv2.absdiff(view,task_list_view(before)).mean() >= 5:
+                if stop.wait(.3):
+                    raise InterruptedError
+                second = frame()
+                if fresh_after(first,second) and cv2.absdiff(view,task_list_view(second)).mean() < 2:
+                    return second
+    # Delayed gestures, repeated frames and the bottom of the list keep the
+    # full delay. Callers still verify the panel title and end-of-list evidence.
+    if stop.wait(max(0,3.5-(time.monotonic()-started))):
+        raise InterruptedError
 
 
 def _report_home(image, frame, tap, stop, log):
@@ -566,9 +794,11 @@ def _report_home(image, frame, tap, stop, log):
 
 
 def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, eligible=None,
-              *, claim_rewards=False, on_completed=None, _reward_attempts=None):
+              *, claim_rewards=False, on_completed=None, _reward_attempts=None, _resume_main=False, opened=False):
     """A running report may claim green rewards without following any 前往."""
     from town_queue import is_drawer_open, scan_town_queues
+    from main_task import task_source
+    from report_goals import scan_note
     if not navigate:
         main = None
     found = {}
@@ -577,9 +807,78 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
     can_claim = navigate or claim_rewards
     claim_before_switch = can_claim and current_rules().claim_before_tab_switch
 
-    def record_rows(image, title, *, completed_only=False, other=None):
+    seen_scans = set()
+
+    def record_rows(image, title, *, completed_only=False, other=None, screen=1, anchors=None):
+        from report_goals import parse_goal, scan_label, scan_note, unmatched_scan_reason, visible_progress
+        from visual_controls import green_tick
+        from main_task import objective, task_source
+        from daily import daily_visits
+
+        def observe(text, y):
+            if anchors is not None and 310 <= y <= 680 and len(text) >= 4:
+                anchors.append((text,y))
+            if title == "日常任务" and y == 216:
+                return
+            goal = parse_goal(text)
+            source = task_source(title,y)
+            kind = goal.kind if goal else objective(text) if source == "主线任务" else None
+            visit = goal.camp if goal and kind == "训练" else kind
+            status = cv2.cvtColor(image[y-22:y+25,363:439], cv2.COLOR_BGR2HSV)
+            if y > 690:
+                reason = "本屏未显示完整，等待下屏核对"
+            elif green_tick(status):
+                reason = "已显示完成，不再前往"
+                if (can_claim and title == "日常任务" and text == "完成3次普通招募"
+                        and current_rules().skip_completed_recruit
+                        and getattr(phone,"recruit_complete_day",None) != date.today()
+                        and all(reader.read(image,(15,y-72,440,36),s) == text for s in (3,4))):
+                    phone.recruit_complete_day = date.today()
+                    log("免费招募 · 今日普通招募进度已满，已核实同行绿勾")
+            elif (progress := visible_progress(text)) and progress[0] >= progress[1]:
+                reason = "进度显示达标，不再前往" if progress[0] == progress[1] else "未执行，进度读数超出目标值"
+            elif not navigate:
+                reason = "本次不前往，仅扫描或领奖"
+            elif quest := parse_quest(text):
+                reason = ("本次仅登记流寇，未安排该目标出征" if eligible is not None and
+                          not eligible(quest._replace(source=source)) else
+                          "流寇任务等扫描全部列表后另行核对")
+            elif not kind:
+                reason = unmatched_scan_reason(text)
+            elif not main or kind not in main.policy.main_objectives:
+                reason = "未执行，本次未启用"
+            elif goal and goal.quality == "传奇" and goal.title.endswith("装备"):
+                reason = "未执行，跳过传奇装备持有任务"
+            elif kind in ("招募","同盟捐助","居民事件") and source != "日常任务":
+                reason = "未执行，该玩法仅从日常任务执行"
+            elif kind == "训练" and (not main.policy.train_troops or main.build_db is None):
+                reason = "未执行，训兵开关关闭或缺少兵营记录库"
+            elif kind == "同盟捐助" and not main.policy.alliance_donation_limit:
+                reason = "未执行，捐助上限为零"
+            elif kind == "武器" and not main.preferences.allow_equipment_fodder:
+                reason = "未执行，培养偏好已禁用装备材料"
+            elif kind == "采集" and goal.resource in main.gather_pending:
+                reason = "已尝试，派遣结果待核实，不重复派遣该资源"
+            elif kind == "采集" and goal.resource in main.gather_tried:
+                reason = "未执行，该资源本轮已检查，不重复前往"
+            elif kind == "采集" and kind in main.tried:
+                reason = "未执行，先前采集需核实队列或派遣结果，本资源尚未尝试"
+            elif kind == "采集" and main.gather_sent >= main.policy.gather_limit:
+                reason = "未执行，本轮采集派遣额度已用完"
+            elif kind == "建筑" and main.retry_target and not main.attempted:
+                reason = "待重新前往一次，首次未定位建筑操作"
+            elif visit in main.tried:
+                reason = "未执行，本轮已尝试或检查"
+            elif daily_visits() is not None and visit in daily_visits():
+                reason = "未执行，其他任务组本轮已尝试该玩法"
+            else:
+                reason = "待核对同行前往"
+            label = scan_label(reader, image, text, y-72)
+            scan_note(log, seen_scans, source, screen, label, reason, y)
+
         visible = {}
-        for quest, button_y in rows(reader,image,other):
+        observer = observe if not completed_only else None
+        for quest, button_y in rows(reader,image,other,observer):
             # One claim can remove several rewards, including rows other than the one tapped.
             if completed_only and quest.done != quest.total:
                 continue
@@ -594,7 +893,7 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
             visible[quest] = button_y
         return visible
 
-    def claim_visible(image, title):
+    def claim_visible(image, title, screen=1):
         if main and isinstance(getattr(main, "research_check", None), tuple):
             from research import check_progress
             check_progress(main, phone, image, title)
@@ -618,7 +917,15 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
             if stop.is_set():
                 raise InterruptedError
             attempted_rewards.append((name,row))
+            scan_note(log,seen_scans,task_source(title,y if title != "主线任务" or y > 260 else 216),
+                      screen,name,"已核实同行领取按钮，任务已完成，开始领奖",y)
             log(f"{title} · 点击领取已完成任务奖励" + (f" · {name}" if name else ""))
+            # A verified green reward on this exact row proves completion,
+            # independently of whether the claim itself succeeds.
+            if (title == "日常任务" and name == "完成3次普通招募"
+                    and reader.read(image,(17,y-68,315,38),3) == name):
+                phone.recruit_complete_day = date.today()
+                log("免费招募 · 今日普通招募进度已满，已核实同行领取按钮")
             tap(x,y,1.5)
             image = task_page(reader, frame, tap, stop, title, after_claim=True)
         return image, len(attempted_rewards) != before
@@ -627,59 +934,91 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
     if stop.wait(3):
         raise InterruptedError
     image = frame()
-    if is_drawer_open(image):
-        scan_town_queues(phone, reader, frame, tap, stop, log)
-        image = frame()
-        if is_drawer_open(image):
-            raise ReportRetry("等待队列栏收起后再打开奏报")
-    if claim_rewards and getattr(phone, "mode", None) == "background":
-        # This is also the boundary between consecutive main objectives.
-        image = _report_home(image, frame, tap, stop, log)
-
-    def city_report(image):
-        log("奏报 · 城外未找到可用卷轴，检查城镇入口")
-        image = return_to_town(image, frame, tap, stop, log)
+    if opened:
+        if not report_title(reader,image):
+            raise ReportRetry("每日必做未打开主线或日常任务")
+    else:
+        if not can_claim and welcome(image):
+            raise ReportRetry("欢迎回家弹窗遮挡奏报，扫描不领取，请关闭后再扫描")
         if is_drawer_open(image):
             scan_town_queues(phone, reader, frame, tap, stop, log)
             image = frame()
             if is_drawer_open(image):
-                raise ReportRetry("等待城内队列栏收起")
-        return task_control(image, "tasks")
+                raise ReportRetry("等待队列栏收起后再打开奏报")
+        if claim_rewards and getattr(phone, "mode", None) == "background":
+            # This is also the boundary between consecutive main objectives.
+            image = _report_home(image, frame, tap, stop, log)
 
-    try:
-        point = task_control(image, "tasks")
-    except ReportRetry:
-        point = city_report(image)
-    for attempt in range(3):
-        if stop.is_set():
-            raise InterruptedError
-        tap(*point, 4)
-        image = frame()
-        if reader.read(image,(172,67,136,46)) in ("日常任务","主线任务"):
-            break
-        if stop.wait(3):
-            raise InterruptedError
-        image = frame()
-        if reader.read(image,(172,67,136,46)) in ("日常任务","主线任务"):
-            break
-        if attempt == 1 and getattr(phone, "mode", None) == "background" and town_button(image):
+        if (main and getattr(phone, "mode", None) == "background"
+                and "居民事件" in main.policy.main_objectives and "居民事件" not in main.tried):
+            from resident import event_point, handle_event
+            if event_point(image):
+                from contextlib import closing
+                from daily import Daily
+                main.tried.add("居民事件")
+                resident_daily = Daily(phone, reader, stop=stop, log=log)
+                with closing(resident_daily.db):
+                    try:
+                        handle_event(main, resident_daily)
+                    except ReportRetry as error:
+                        log(str(error))
+                        if not main.recover_map:
+                            raise
+                        main.recover_map(wait_queue=False)
+                image = frame()
+
+        def city_report(image):
+            log("奏报 · 城外未找到可用卷轴，检查城镇入口")
+            image = return_to_town(image, frame, tap, stop, log)
+            if is_drawer_open(image):
+                scan_town_queues(phone, reader, frame, tap, stop, log)
+                image = frame()
+                if is_drawer_open(image):
+                    raise ReportRetry("等待城内队列栏收起")
+            return task_control(image, "tasks")
+
+        try:
+            point = task_control(image, "tasks")
+        except ReportRetry:
             point = city_report(image)
-            continue
-        if attempt or not report_map(image):
-            raise ReportRetry("任务面板未打开，请确认地图状态")
-        point = task_control(image, "tasks")
-        log("奏报 · 首次点击后仍在地图，已核实卷轴，重新打开一次")
-    for tab in ((1,0) if main and not main.attempted else (0,1)):
-        first = frame()
-        title = reader.read(first,(172,67,136,46))
-        if title not in ("日常任务","主线任务"):
+        for attempt in range(3):
+            if stop.is_set():
+                raise InterruptedError
+            tap(*point, 4)
+            image = frame()
+            if report_title(reader,image):
+                break
             if stop.wait(3):
                 raise InterruptedError
-            title = reader.read(frame(),(172,67,136,46))
+            image = frame()
+            if report_title(reader,image):
+                break
+            if attempt == 1 and getattr(phone, "mode", None) == "background" and town_button(image):
+                point = city_report(image)
+                continue
+            if attempt or not report_map(image):
+                raise ReportRetry("任务面板未打开，请确认地图状态")
+            point = task_control(image, "tasks")
+            log("奏报 · 首次点击后仍在地图，已核实卷轴，重新打开一次")
+    # After a side objective the daily list may already have been scanned
+    # end to end. Finish the main tab first, then re-read daily rewards once.
+    main_first = bool(main and (not main.attempted or _resume_main))
+    for tab in ((1,0) if main_first else (0,1)):
+        first = frame()
+        title = report_title(reader,first)
+        if title not in ("日常任务","主线任务","剧情任务"):
+            if stop.wait(3):
+                raise InterruptedError
+            first = frame()
+            title = report_title(reader,first)
         if title != ("主线任务" if tab else "日常任务"):
-            if title not in ("日常任务","主线任务"):
+            if title == "剧情任务":
+                # Only leave the story tab. Never scan its rows for rewards or navigation.
+                image = first
+                log("奏报 · 识别到剧情任务，切换到" + ("主线任务" if tab else "日常任务"))
+            elif title not in ("日常任务","主线任务"):
                 raise ReportRetry("任务标签无法确认")
-            if claim_before_switch:
+            elif claim_before_switch:
                 image = task_page(reader, frame, tap, stop, title)
                 image, _ = claim_visible(image, title)
             else:
@@ -687,53 +1026,107 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
             tap(*task_control(image, "main" if tab else "daily"), 4)
         previous = None
         stationary = 0
+        before_rows = []
         title = "主线任务" if tab else "日常任务"
-        for page in range(16):
-            image = task_page(reader, frame, tap, stop, title)
-            image, claimed = claim_visible(image, title)
+        limit = current_rules().report_scan_limit
+        settled = None
+        for page in range(limit):
+            image = task_page(reader, frame, tap, stop, title, initial=settled)
+            settled = None
+            image, claimed = claim_visible(image, title, page+1)
             if claimed:
                 previous = None
                 stationary = 0
-            acted = tab and page == 0 and main and not main.attempted and main.attempt(image)
-            if not acted:
+            tried_before = main.tried.copy() if main and isinstance(main.tried, set) else set()
+            if main:
+                main.phone = phone
+            try:
                 other = [] if main else None
-                visible = record_rows(image, title, other=other)
-                acted = other and main.follow(phone, image, title, other)
+                anchors = []
+                visible = record_rows(image,title,other=other,screen=page+1,anchors=anchors)
+                acted = tab and page == 0 and main and not main.attempted and main.attempt(image)
+                if not acted:
+                    acted = other and main.follow(phone,image,title,other,
+                        on_decision=lambda goal,y,reason: scan_note(
+                            log,seen_scans,task_source(title,y),page+1,
+                            f"{goal.title}{goal.done}/{goal.total}",reason,y))
+            except ReportRetry as error:
+                # Only resume after a newly attempted objective. Preserve all
+                # journals and tried flags across the recursive scan.
+                failed = main.tried - tried_before if main else set()
+                if not failed or not main.recover_map or stop.is_set():
+                    raise
+                log(f"奏报 · {error}，跳过{'、'.join(sorted(failed))}，恢复后继续扫描")
+                main.recover_map(wait_queue=False)
+                acted = True
             if acted:
                 log("已返回地图，重新扫描任务奏报")
                 updated = read_task(phone, reader, frame, tap, stop, log, navigate, main, eligible,
                                     claim_rewards=claim_rewards, on_completed=on_completed,
-                                    _reward_attempts=attempts)
+                                    _reward_attempts=attempts, _resume_main=bool(tab and (not main_first or _resume_main)))
                 completed = {k:q for k,q in found.items() if q.done == q.total}
                 completed.update((q.key,q) for q in updated)
                 return sorted(completed.values(), key=priority)
             region = task_list_view(image)
-            if previous is not None and cv2.absdiff(previous,region).mean() < 2:
+            if same_report_page(previous,region,before_rows,anchors):
                 stationary += 1
                 if stationary >= 2:
                     break
             else:
                 stationary = 0
-            previous = region
+            previous, before_rows = region, anchors
             if stop.is_set():
                 raise InterruptedError
-            if page == 15:
-                raise IncompleteReport(f"{title}已扫描16屏，仍未确认到底，暂停")
+            if page == limit-1:
+                from frame_diagnostics import failure
+                failure(log,title,image,"滚动未确认到底", [str(row) for row in anchors])
+                raise IncompleteReport(f"{title}已扫描{limit}屏，仍未确认到底，暂停")
             log(f"奏报 · {title} · 已检查第{page+1}屏，继续下滑")
             phone.request("scrollQuest")
-            if stop.wait(3.5):
-                raise InterruptedError
+            settled = wait_report_scroll(image,frame,stop)
     report = sorted(found.values(), key=priority)
     # Keep all progress evidence, but never follow 前往 for a deferred target.
     pending = [q for q in report if q.done < q.total and (eligible is None or eligible(q))]
     for index, q in enumerate(pending, 1):
         log(f"优先级 {index} · {q.source} · {q.level}级流寇 {q.done}/{q.total}，剩余{q.total-q.done}次")
-    y = visible.get(pending[0]) if pending and navigate and tab else None
+    y = visible.get(pending[0]) if pending and navigate else None
+    if pending and navigate and main and getattr(phone,"mode",None) == "background":
+        goal = pending[0]
+        wanted = "日常任务" if goal.source == "日常任务" else "主线任务"
+        if not y or y >= 690:
+            # The highest priority row may have scrolled off screen. Switch
+            # tabs to restart the list, then locate the same progress again.
+            for dest in (("主线任务" if wanted == "日常任务" else "日常任务"), wanted):
+                if dest == title:
+                    continue
+                tap(*task_control(image,"main" if dest == "主线任务" else "daily"),2)
+                title = dest
+                image = task_page(reader,frame,tap,stop,title)
+            previous = None
+            for page in range(limit):
+                y = record_rows(image,title,screen=page+1).get(goal)
+                if y and y < 690:
+                    break
+                view = task_list_view(image)
+                if page == limit-1 or previous is not None and cv2.absdiff(previous,view).mean()<2:
+                    break
+                previous = view
+                phone.request("scrollQuest")
+                if stop.wait(2):
+                    raise InterruptedError
+                image = task_page(reader,frame,tap,stop,title)
+        fresh = task_page(reader,frame,tap,stop,wanted)
+        if not y or y >= 690 or record_rows(fresh,wanted).get(goal) != y:
+            tap(*task_control(fresh,"close"),2)
+            raise ReportRetry("未重新核实流寇任务行，暂缓出征")
+        image = fresh
     if y and y < 690 and (reader.read(image,(349,y-23,107,46)) == "前往" or
                           reader.read(image,(348,y-23,104,39),4) == "前往"):
         tap(*task_control(image, "go", y), 3)
     else:
         tap(*task_control(image, "close"), 2)
+        if pending and navigate and main and getattr(phone,"mode",None) == "background":
+            raise ReportRetry("流寇任务未确认同行前往，不从地图盲搜")
     return report
 
 
@@ -758,12 +1151,32 @@ def queue_count(reader, image):
     return ""
 
 
+def available_world_march(reader, frame):
+    """Read-only result recovery: two fresh map frames with a verified free queue."""
+    from sampling import fresh_after
+    from town_queue import queue_map
+    before = frame()
+    if (not isinstance(before,np.ndarray) or before.shape != (846,476,3)
+            or queue_map(before) != "城外" or search_panel(before)):
+        return
+    count = queue_count(reader,before)
+    if not count or int(count[0]) >= int(count[2]):
+        return
+    after = frame(.4)
+    if (isinstance(after,np.ndarray) and after.shape == (846,476,3)
+            and fresh_after(before,after) and queue_map(after) == "城外" and not search_panel(after)
+            and queue_count(reader,after) == count):
+        return count
+
+
 def queue_offer_close(reader, image):
     """Only the X on the extra march queue offer, never its action buttons."""
-    point = match_icon(image[226:285,400:470], reference("tab_close"), .92, (1,))
-    if (point and reader.read(image, (176,238,124,36), 3) == "出征队列"
-            and reader.read(image, (99,289,270,35), 3) == "您可以通过以下途径获得行军队列"):
-        return point[0] + 400, point[1] + 226
+    point = match_icon(image[226:331,400:470], reference("tab_close"), .92, (1,))
+    if point:
+        y = point[1] + 226
+        if (reader.read(image, (176,y-18,124,36), 3) == "出征队列"
+                and reader.read(image, (99,y+33,270,35), 3) == "您可以通过以下途径获得行军队列"):
+            return point[0] + 400, y
     return None
 
 
@@ -792,6 +1205,15 @@ def town_queue_check(phone, reader, frame, tap, stop, log, *, on_wait=None):
     def drawer(location):
         count = scan_town_queues(phone, reader, frame, tap, stop, log)
         current = frame()
+        if location == "城外" and search_panel(current):
+            # A guided magnifier can intercept the drawer handle. Do not tap
+            # the same position again or use the obscured march count.
+            log("城外 · 队列箭头被搜索引导覆盖，关闭搜索后回城核对")
+            dismiss_search(current, tap)
+            current = frame()
+            if queue_map(current) != location or is_drawer_open(current):
+                raise ReportRetry("搜索引导关闭后未确认原地图")
+            return current, None
         if queue_map(current) != location or is_drawer_open(current):
             raise ReportRetry("未确认原地图和队列栏已收起")
         if count is not None:
@@ -802,10 +1224,23 @@ def town_queue_check(phone, reader, frame, tap, stop, log, *, on_wait=None):
 
     def recover(image):
         nonlocal revisit_after
+        # A delayed search sheet can cover the map after the first HUD read.
+        if search_panel(image):
+            dismiss_search(image, tap)
+            image = frame()
+            if search_panel(image) or not town_button(image):
+                raise ReportRetry("等待搜索面板收起后再读行军队列")
         if town_button(image):
-            image, count = drawer("城外")
+            if queue_map(image) == "城外" and guided_search_hint(image):
+                log("城外 · 搜索引导挡住队列入口，直接回城核对")
+                count = None
+            else:
+                image, count = drawer("城外")
             if count:
                 return image, count
+            if count is None:
+                return_to_town(image, frame, tap, stop, log)
+                return drawer("城内")
             # Some drawers show only timers. Re-read the unobstructed world header.
             first = queue_count(reader, image)
             if first:
@@ -876,10 +1311,15 @@ def verified_teams(reader, frame, hit, stop, log, *, image=None,
             current, count = recover(current)
             verified = bool(count)
             if not count:
-                waited = True
+                # Navigating out of town is not a wait for a returning march.
+                # Verify the new world header twice within the same read budget.
+                if defer_busy and not world and hit(current,34,384,806,52,31,22):
+                    count = queue_count(reader, current) if not is_drawer_open(current) else ""
+                    log(f"{label} · 已出城，复核城外行军栏")
+                else:
+                    waited = True
+                    image = current
                 invalid = 0
-                # Try the ordinary world HUD before another round trip to town.
-                image = current
         if not count:
             empty = 0
             last_count = None
@@ -912,18 +1352,22 @@ def verified_teams(reader, frame, hit, stop, log, *, image=None,
                         log(f"{label} · 已确认空闲队列（已用 {count}）")
                     elif waited:
                         log(f"{label} · 队伍已全部返回，重新核对任务和体力后继续执行")
+                    from daily import gather_slot_available
+                    gather_slot_available()
                     # A single false full reading must not turn 0 → 0 into a new attempt.
                     return current, (used != retry_after if retry_after is not None else waited), used
             else:
                 empty = 0
                 waited = True
                 if defer_busy and (verified or count == last_count):
-                    raise ReportRetry("队列已满，先执行后续任务")
+                    reason = "出征队列已满" if used == total else "行军队列尚未满足重试条件"
+                    log(f"{label} · {reason}（已用 {count}），暂缓出征")
+                    raise ReportRetry(f"{reason}，先执行后续任务")
                 now = time.monotonic()
                 if count != last_count or now >= next_log:
                     action = "等待全部返回，不重复派兵"
                     if free_slot:
-                        action = "等待空位" if used == total else "等待行军队列变化后再试"
+                        action = "队列已满，等待空位" if used == total else "等待行军队列变化后再试"
                     log(f"{label} · 已有队伍出征（{count}），{action}")
                     next_log = now + 30
             last_count = count
@@ -980,7 +1424,7 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             return False
         # Long waits can outlast a training batch. Never spend while an
         # earlier march is unverified or this run is restricted to rewards.
-        if (next_rewards and main and policy.train_troops and state.pending is None
+        if (not task.get("queues_in_poll") and next_rewards and main and policy.train_troops and state.pending is None
                 and not task.get("rewards_only") and not rules.reason(task)):
             from construction import run_idle
             run_idle(main, phone, rules.db, False, build=False)
@@ -1016,7 +1460,7 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             nonlocal closed_panel
             if exit_city(image) or hit(image,34,384,806,52,31,22):
                 return True
-            if continuous and not closed_panel and reader.read(image,(172,67,136,46)) in ("日常任务","主线任务"):
+            if continuous and not closed_panel and report_title(reader,image):
                 close = match_icon(image[60:120,415:475], reference("tab_close"), .9, (1,.96,1.04))
                 if close:
                     log("奏报 · 收起仍打开的任务面板，重新核实队列")
@@ -1042,6 +1486,11 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             from web_ready import reload_map
             if stop.is_set():
                 raise InterruptedError
+            from return_path import restore_known
+            if restore_known(reader, frame, tap, stop, log):
+                if wait_queue:
+                    ready_queue()
+                return
             log("任务面板无法关闭，刷新原游戏页并重新核对地图和队列")
             reload_map(phone, frame, lambda a: exit_city(a) or hit(a,34,384,806,52,31,22), stop, log)
             if wait_queue:
@@ -1049,6 +1498,12 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
 
         main = MainTask(reader, frame, tap, stop, log, policy.for_task(task).build_speed_reserve_minutes,
                         lambda image: hit(image,34,384,806,52,31,22), recover_map)
+        main.policy = policy.for_task(task)
+        main.build_db = rules.db
+        if task.get("bandit_only"):
+            from dataclasses import replace
+            main.policy = replace(main.policy,main_objectives=())
+            main.attempted = True
 
     deferred = set()
 
@@ -1122,17 +1577,32 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
         check_queue(im)
         return True
 
+    directed = web and bool(task.get("raid3"))
+    target_power = None
+
+    def formation_panel(im):
+        return hit(im,10,190,85,95,22,8) and hit(im,10,194,624,86,24)
+
     def open_formation(goal):
         """Return None if another march took the slot before formation opened."""
+        nonlocal target_power
+        from bandit_formation import diamond, recommended
+        restored = False
+
         def attack_button(im):
             return hit(im,9,217,284,44,40,8)
 
-        def formation_panel(im):
-            return hit(im,10,190,85,95,22,8) and hit(im,10,194,624,86,24)
-
         def target_ready(im):
+            nonlocal restored
             if attack_button(im) or full_queue_on_map(reader, im):
                 return True
+            if directed and not restored and search_panel(im) and (point := diamond(im)):
+                fresh = frame()
+                if not attack_button(fresh) and diamond(fresh) == point and search_panel(fresh):
+                    tap(*point,1)
+                    restored = True
+                    log("流寇 · 点击蓝框内目标恢复信息卡")
+                    return False
             # Locked targets show a blue 前往 in place of the attack button.
             if np.count_nonzero(cv2.inRange(im[250:282,140:330], (0,0,190), (90,90,255))) > 100:
                 reason = reader.read(im, (140,250,190,32))
@@ -1150,19 +1620,39 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             if re.fullmatch(r"流寇等级\d+",target):
                 break
         require(target == f"流寇等级{goal}", f"目标等级或消耗不符，预期{goal}级，识别到 " + target)
-        tap(*control(im, "攻击"),6)
+        if directed:
+            target_power = recommended(reader,im)
+            im = frame()
+            if (not target_power or recommended(reader,im) != target_power or not attack_button(im)
+                    or reader.read(im,(172,82,92,54),scale) != target):
+                raise ReportRetry("流寇 · 推荐战力或目标不稳定，未攻击")
+            log(f"流寇 · {goal}级，推荐战力 {target_power}")
+        delay = policy.bandit_shortage_probe_ms / 1000 if directed else 6
+        tap(*control(im, "攻击"),delay)
+        if directed:
+            # Capture the transient message before the normal six-second wait ends.
+            check_troop_shortage(reader, frame())
+            if stop.wait(6-delay):
+                raise InterruptedError
         im = until(lambda a: formation_panel(a) or queue_offer_close(reader, a), "未确认配兵面板")
         if formation_panel(im):
             return im
         close = queue_offer_close(reader, frame())
         require(close, "出征队列弹窗已变化，停止点击")
-        log("流寇 · 搜索期间队列已满，关闭扩充提示，返回地图等待空位")
+        log("流寇 · 搜索期间队列已满，关闭扩充提示，本轮跳过")
         tap(*close, 1.5)
         return None
 
     def victory_shown(img):
-        return (hit(img,10,190,85,95,22,8) and hit(img,31,352,748,65,17,7)
-                and reader.read(img,(295,734,170,50))=="胜券在握")
+        box = (295,734,170,50)
+        if hit(img,10,190,85,95,22,8) and (hit(img,31,352,748,65,17,7) or bandit_victory_hd(img)):
+            if reader.read(img,box) == "胜券在握":
+                return True
+        if directed and getattr(img,"source_pixels",None) is not None:
+            from bandit_formation import verified_formation
+            return verified_formation(reader,img) and sum(
+                reader.read(img,box,s) == "胜券在握" for s in (3,4,5)) >= 2
+        return False
 
     def boost_to_victory():
         prev = None
@@ -1208,6 +1698,10 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
 
     def run():
         pending = state.pending
+        if pending is not None and not policy.bandit_confirm_progress:
+            rules.confirm_dispatch()
+            state.pending = state.completed_before_claim = pending = None
+            log("流寇 · 按当前规则重新核对任务进度和空闲出征队列")
         reason = rules.reason(task)
         if state.rotating and pending is not None:
             # Even a full queue or the last allowed march can have a claimable result.
@@ -1224,15 +1718,18 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
         if reason and pending is None:
             log(reason)
             return
-        if (main and pending is None and (policy.train_troops or "建筑" in policy.main_objectives)
+        if (not task.get("queues_in_poll") and main and pending is None and (policy.train_troops or "建筑" in policy.main_objectives)
                 and not main.construction_checked):
             from construction import run_idle
             main.construction_checked = True
             run_idle(main, phone, rules.db, policy.for_task(task).build_refill,
                      build="建筑" in policy.main_objectives)
-        # A full march queue need not block tasks that use no marching troops.
-        # Before any dispatch the queue is checked again and a wait forces a rescan.
-        if not state.rotating and not (main and continuous and pending is None and report_map(frame())):
+        # Let a single report run reach gathering too. Bandit dispatch still
+        # verifies a free slot below, once its target has been selected.
+        direct_gather = (main and "采集" in main.policy.main_objectives
+                         and main.policy.gather_limit and not main.policy.gather_queue_precheck)
+        if not state.rotating and not (main and (continuous or direct_gather)
+                                       and pending is None and report_map(frame())):
             ready_queue()
         check_day()
         report = scan(verify_only=pending is not None)
@@ -1277,37 +1774,54 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             if reason:
                 log(reason)
                 return
-            im = open_search(frame, tap, stop, 4, log)
+            im = open_search(frame, tap, stop, 4, log, march_reader=reader if directed else None)
             if not hit(im,8,96,482,73,22):
                 tap(*reveal_bandit_tab(im, phone, frame, stop, log), 2)
                 im = frame()
-                require(hit(im,8,96,482,73,22) and search_panel(im),"未切换到流寇搜索")
+                if not hit(im,8,96,482,73,22) or not search_panel(im):
+                    raise ReportRetry("未切换到流寇搜索")
             goal = quest.search_target(policy)
             log(f"任务要求{quest.level}级{quest.comparison}，搜索目标{goal}级流寇")
             level = search_level(reader,im)
-            for _ in range(32):
-                require(hit(im,8,96,482,73,22),"不是流寇搜索")
-                if level == goal:
-                    break
-                step = 1 if level < goal else -1
-                tap(*control(im, "加级" if step > 0 else "减级"), .6)
-                im = frame()
-                require(hit(im,8,96,482,73,22),"流寇搜索面板已变化")
-                changed = search_level(reader,im)
-                require(changed == level + step, f"无法调至{goal}级，请检查已解锁等级或搜索上限")
-                level = changed
-            require(level == goal,"未能设置目标等级")
+            if level != goal:
+                raise ReportRetry(f"流寇 · 默认等级{level}与任务{goal}不符，不调整等级或出征")
             log(f"搜索 {level} 级流寇")
             tap(*control(im, "搜索"),4)
             im = open_formation(goal)
             if im is None:
+                if directed:
+                    log("流寇 · 队列已满，继续其他任务")
+                    back_to_map()
+                    return
                 if state.rotating:
                     raise ReportRetry("配兵前队列已满")
                 ready_queue()
                 report = scan()
                 quest = select_task(report)
                 continue
-            confirmed = victory_shown(im)
+            if directed and policy.bandit_keep_formation:
+                from bandit_formation import reinforce
+                check_troop_shortage(reader, im)
+                im = reinforce(reader, phone, frame, stop, log, target_power, im, victory_shown)
+            elif directed:
+                from bandit_formation import minimize, reinforce, verified_formation
+                try:
+                    im = minimize(reader,phone,frame,tap,stop,log,target_power,im)
+                except TroopShortage:
+                    raise
+                except ReportRetry as exc:
+                    im = frame()
+                    if not policy.bandit_reinforce or not (formation_panel(im) or verified_formation(reader,im)):
+                        raise
+                    log(f"流寇 · 精细配兵未完成（{exc}），重新核实配兵并向右补兵")
+                    im = reinforce(reader,phone,frame,stop,log,target_power,im,victory_shown)
+                else:
+                    if not victory_shown(im):
+                        if not policy.bandit_reinforce:
+                            raise ReportRetry("流寇 · 补兵已关闭，未确认胜券在握，不出征")
+                        log("流寇 · 已过推荐战力，尚未胜券在握，继续拖动滑块补兵")
+                        im = reinforce(reader,phone,frame,stop,log,target_power,im,victory_shown)
+            confirmed = directed or victory_shown(im)
             formation = "保留初始配兵" if task.get("initial_formation") else "平均分配"
             if not confirmed and not task.get("initial_formation"):
                 tap(*control(im, "平均分配"),2)
@@ -1353,10 +1867,15 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
             dispatch = control(im, "出征")
             state.pending = quest
             rules.reserve(task["name"])
-            log(f"已登记 {rules.count(task['name'])}/{task['limit']} · 胜券在握，出征")
+            log(f"已登记 {rules.count(task['name'])}/{task['limit']} · 配兵和费用已核实，出征")
             tap(*dispatch,5)
+            if not policy.bandit_confirm_progress:
+                rules.confirm_dispatch()
+                state.pending = state.completed_before_claim = None
+                log("流寇 · 已提交出征，后续按当前任务进度和空闲队列继续")
             if state.rotating:
-                log("流寇 · 已提交出征，下次轮到奏报时核实原任务进度，核实前不重复派兵")
+                if policy.bandit_confirm_progress:
+                    log("流寇 · 已提交出征，下次轮到奏报时核实原任务进度，核实前不重复派兵")
                 return
             log("流寇 · 已出征，等待队伍返回后核实任务进度")
             if free_slot and stop.wait(55):
@@ -1372,16 +1891,20 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
     while True:
         try:
             return run()
+        except TroopShortage as error:
+            state.deferred = True
+            log(str(error))
+            return
         except (ReportRetry, IncompleteReport) as error:
             pending = state.pending
             if state.rotating:
                 state.deferred = True
-                guard = "，上次出征待核实，不重复派兵" if pending else ""
+                guard = "，上次出征待核实，不重复派兵" if pending and policy.bandit_confirm_progress else ""
                 log(f"奏报 · {error}{guard}，结束本轮奏报")
                 return
             if not continuous or isinstance(error, IncompleteReport):
                 raise
-            log(f"奏报 · {error}，30 秒后复查" + ("，上次出征待核实，不重复派兵" if pending else ""))
+            log(f"奏报 · {error}，30 秒后复查" + ("，上次出征待核实，不重复派兵" if pending and policy.bandit_confirm_progress else ""))
             if stop.wait(30):
                 raise InterruptedError
             if time.monotonic() >= deadline:

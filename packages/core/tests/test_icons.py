@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from quest import active_plus, control, open_search, reference, search_icon, search_panel
+from quest import ReportRetry, active_plus, control, open_search, reference, search_icon, search_panel
 
 
 class IconTests(unittest.TestCase):
@@ -64,6 +64,31 @@ class IconTests(unittest.TestCase):
             native = cv2.resize(shifted, (720, 1280))
             frame = cv2.resize(native, (476, 846), interpolation=cv2.INTER_LANCZOS4)
             self.assertEqual(control(frame, "头像"), (38, 43))
+
+    def test_floral_avatar_requires_four_bright_edges_and_badge(self):
+        world = reference("raid34").copy()
+        world[13:76, 7:70] = (100, 145, 235)
+        world[19:70, 13:64] = 20
+        self.assertEqual(control(world, "头像"), (38, 44))
+        for region in ((13, 19, 7, 70), (18, 77, 73, 115)):
+            damaged = world.copy()
+            a, b, c, d = region
+            damaged[a:b, c:d] = 0
+            with self.assertRaises(RuntimeError):
+                control(damaged, "头像")
+        with self.assertRaises(RuntimeError):
+            control(world // 2, "头像")
+
+    def test_ornate_avatar_requires_badge_and_bright_rim(self):
+        from quest import game_sample
+        world = reference("raid34").copy()
+        world[14:77,7:70] = game_sample("avatar_ornate")
+        self.assertEqual(control(world,"头像"),(38,45))
+        with self.assertRaises(RuntimeError):
+            control(world//2,"头像")
+        world[18:77,73:115] = 0
+        with self.assertRaises(RuntimeError):
+            control(world,"头像")
 
     def test_avatar_requires_bright_frame_and_adjacent_badge_at_top_left(self):
         world = reference("raid6")
@@ -143,7 +168,7 @@ class IconTests(unittest.TestCase):
         hidden = world.copy()
         hidden[722:] = 0
         frames = Mock(side_effect=[world] + [hidden]*11)
-        with self.assertRaisesRegex(RuntimeError, "搜索面板"):
+        with self.assertRaisesRegex(ReportRetry, "搜索面板"):
             open_search(frames, tap, self.stop, 4)
         tap.assert_called_once()
 
@@ -159,11 +184,31 @@ class IconTests(unittest.TestCase):
         panel[540:587] = 0
         self.assertFalse(search_panel(panel))
 
+    def test_resource_sheet_soft_text_needs_its_own_heading(self):
+        panel = reference("daily/24").copy()
+        panel[623:658,198:276] = cv2.GaussianBlur(panel[623:658,198:276],(9,9),2.3)
+        panel[540:587] = 0
+        self.assertTrue(search_panel(panel))
+        panel[467:515] = 0
+        self.assertFalse(search_panel(panel))
+
     def test_search_lands_right_of_toggle(self):
         frame = np.zeros((480,300,3),np.uint8)
         frame[241:281,48:68] = reference("search_right")
         x,y = search_icon(frame)
         self.assertTrue(58 <= x < 68 and 241 < y < 281)
+
+    def test_distant_target_badge_left_of_lit_town_caption(self):
+        from map_controls import town_point
+        world = np.zeros_like(reference("raid34"))
+        world[802:838,384:436] = reference("raid34")[802:838,384:436]
+        self.assertIsNone(town_point(world))
+        cv2.circle(world,(382,780),20,(59,98,157),-1)
+        cv2.rectangle(world,(375,772),(388,781),(255,255,255),-1)
+        self.assertEqual(town_point(world),(410,820))
+        self.assertIsNone(town_point(world // 2))
+        world[802:838,384:436] = 0
+        self.assertIsNone(town_point(world))
 
     def test_night_town_uses_tower_base_and_caption_together(self):
         from quest import town_button

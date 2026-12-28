@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 from beacon import locate, reward_continue, wait_for
 from daily import check
+from frame_diagnostics import failure
+from visual_controls import green_tick as _green_tick
 from gameplay import current_rules
 
 PERSONAL, ALLY = "个人宝藏", "盟友宝藏"
@@ -18,13 +20,17 @@ def panel(reader, im):
     if not locate(im, "back", (8, 750, 140, 846)):
         return
     # Keep OCR scale stable when the browser switches between HD and native.
+    original = im
     im = np.asarray(im)
-    lines = reader.labels(im)
+    lines = list(reader.labels(im))
+    if getattr(original, "native", None) is not None and not any(
+            t == ALLY and 305 < x < 395 and 282 < y < 316 for t,x,y in lines):
+        lines.extend(reader.labels(original))
     if not any(
         (t == "藏宝阁" and 180 < x < 290 and y < 48)
         or (t.startswith("寻珍搜") and 40 < x < 165 and 65 < y < 120)
         for t, x, y in lines
-    ):
+    ) and sum(reader.read(original,(140,0,196,50),s) == "藏宝阁" for s in (3,4,5)) < 2:
         return
     if (
         not any(t == PERSONAL and 75 < x < 165 and 282 < y < 316 for t, x, y in lines)
@@ -36,7 +42,7 @@ def panel(reader, im):
             t in (ALLY, "友宝藏") and 305 < x < 395 and 282 < y < 316
             for t, x, y in lines
         )
-        and reader.read(im, (244, 275, 216, 50), 4) != ALLY
+        and not any(reader.read(im, (244, 275, 216, 50), s) == ALLY for s in (4, 5))
     ):
         return
     if any(UNSAFE.search(t) for t, _, y in lines if 265 < y < 780):
@@ -54,6 +60,10 @@ def remaining(reader, im, name):
         box, label = (265, 327, 198, 33), "剩余探宝次数"
     for scale in (3, 4, 5):
         text = reader.read(np.asarray(im), box, scale)
+        if name == ALLY and "协助盟友次数" not in text and "助盟友次数" in text:
+            from beacon import locate
+            if locate(im, "ally_help", (289, 211, 326, 238), .86):
+                text = text.replace("助盟友次数", "协助盟友次数")
         m = re.search(label + r"[:·,]?(\d)/(\d)$", text)
         if m and 0 < int(m[2]) and int(m[1]) <= int(m[2]):
             return int(m[1])
@@ -90,8 +100,14 @@ def buttons(reader, im, name):
         # A one-pixel vertical shift in the first row can blank the 4x read.
         for scale in (4,5,3):
             text = reader.read(np.asarray(im), (352, cy - 24, 104, 48), scale)
-            if text or name != PERSONAL:
+            if text:
                 break
+        # Small fonts on the first row can disappear on the calibrated view.
+        # Retry only a blank read. Never override a different action.
+        if not text and name == PERSONAL and getattr(im, "native", None) is not None:
+            reads = [reader.read(im, (352, cy - 24, 104, 48), s) for s in (4,5)]
+            if reads[0] == reads[1]:
+                text = reads[0]
         if (
             text == "领取"
             and cv2.countNonZero(
@@ -116,13 +132,24 @@ def _select(d, name):
         if panel(d.reader, d.frame(0.35)) != active:
             return False
         d.tap(122 if name == PERSONAL else 352, 300)
-    return panel(d.reader, d.last) == name or panel(d.reader, d.frame(0.55)) == name
+    for attempt in range(5):
+        if panel(d.reader, d.frame(.45) if attempt else d.last) == name:
+            return True
+    return False
 
 
 def _dismiss(d):
-    prompt = reward_continue(d.last)
-    if prompt and reward_continue(d.frame(0.35)) == prompt:
-        d.tap(*prompt)
+    # The title can appear before 点击继续 and the footer moves during fade-in.
+    previous = None
+    for attempt in range(5):
+        im = d.frame(.35) if attempt else d.last
+        if not locate(im, "rewards", (85, 50, 392, 284), .75):
+            return
+        prompt = reward_continue(im)
+        if prompt and previous and all(abs(a-b) <= 3 for a,b in zip(previous, prompt)):
+            d.tap(*prompt)
+            return
+        previous = prompt
 
 
 def _scroll(d, direction):
@@ -234,18 +261,6 @@ def sheet_back(reader, im):
     point = locate(im, "back", (8,750,140,846))
     if point and _sheet_title(_formation_labels(reader, im)):
         return point
-
-
-def _green_tick(crop):
-    green = cv2.inRange(crop, (34,105,125), (85,255,255))
-    for x,y,w,h,area in cv2.connectedComponentsWithStats(green)[2][1:]:
-        if 14 <= w <= 28 and 10 <= h <= 22 and .25 < area/(w*h) < .65:
-            # A tick has a raised right end and a low middle, unlike green text.
-            mask = green[y:y+h,x:x+w]
-            if (mask[:h//3,2*w//3:].any() and mask[-h//3:,w//4:2*w//3].any()
-                    and mask[h//3:3*h//4,:w//4].any() and not mask[:h//5,:w//3].any()):
-                return True
-    return False
 
 
 def _recommended(im, lines, title):
@@ -407,12 +422,53 @@ def _reopen_personal(d):
     return _select(d, PERSONAL)
 
 
+def recheck_help(d):
+    """Only reconcile a single same-day submission against its saved counter."""
+    kind = ALLY + "帮助"
+    pending = d.db.execute("""SELECT a.rowid, h.before_count FROM actions a
+        LEFT JOIN ally_help_counts h ON h.entry=a.rowid AND h.day=a.day
+        WHERE a.day=? AND a.kind=? AND a.state='pending'""", (d.day, kind)).fetchall()
+    if len(pending) != 1 or not pending[0][1]:
+        d.report("盟友宝藏 · 上次帮助缺少唯一的扣次基线，结果待核实")
+        return
+    from sampling import fresh_after
+    entry, before = pending[0]
+    previous = None
+    hits = 0
+    for attempt in range(3):
+        im = d.frame(.55) if attempt else d.last
+        if panel(d.reader, im) != ALLY or not fresh_after(previous,im):
+            d.report("盟友宝藏 · 标签或新画面未核实，不重复提交")
+            return
+        previous = im
+        left = remaining(d.reader, im, ALLY)
+        if left != before-1:
+            if attempt == 0 and left in (None,before):
+                continue
+            d.report(f"盟友宝藏 · 上次帮助待核实，提交前 {before}，当前 {left if left is not None else '未读清'}，不重复提交")
+            return
+        hits += 1
+        if hits == 2:
+            break
+    if hits != 2:
+        return
+    d.confirm(entry)
+    d.report(f"盟友宝藏 · 两次核实帮助次数 {before} → {before-1}，重新按星级选择")
+
+
 def visit(d, name):
     if not _select(d, name):
-        d.report(name, "· 未核实选中标签，跳过")
+        failure(d.report, name, d.last, "未核实选中标签，跳过")
         return
     policy = current_rules()
     enabled = policy.treasure_dispatch if name == PERSONAL else policy.treasure_help
+    if name == ALLY and enabled and policy.treasure_recheck_help and d.has_pending(ALLY + "帮助"):
+        recheck_help(d)
+        if d.has_pending(ALLY + "帮助"):
+            return
+        if panel(d.reader,d.last) != ALLY:
+            d.report("盟友宝藏 · 核实次数时标签变化，未提交")
+            return
     for _ in range(16):
         left = remaining(d.reader, d.last, name)
         rows = buttons(d.reader, d.last, name)
@@ -428,15 +484,10 @@ def visit(d, name):
                 return
         if not row or row[0] != "领取":
             if not enabled or not left:
-                d.report(
-                    name,
-                    "·",
-                    "仅领奖"
-                    if not enabled
-                    else "次数已用完"
-                    if left == 0
-                    else "次数未读清",
-                )
+                if enabled and left is None:
+                    failure(d.report, name, d.last, "次数未读清")
+                else:
+                    d.report(name, "·", "仅领奖" if not enabled else "次数已用完")
                 return
             if name == ALLY:
                 row = _best_ally(d)
@@ -483,6 +534,8 @@ def visit(d, name):
                 return
         else:
             entry = d.record(kind)
+            if name == ALLY and action == "帮助":
+                d.db.execute("INSERT INTO ally_help_counts VALUES(?,?,?)", (entry, d.day, left))
             d.tap(405, y, 2)
         if action == "前往":
             from extra_tasks import treasure_entry

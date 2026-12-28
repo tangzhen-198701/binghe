@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, nullcontext
 import time
 
 from engine import Rules
@@ -17,7 +17,10 @@ class DesktopRules(Rules):
         self.turn = ReportTurn(rotating=rotating)
         if row:
             self.turn.pending = goal = Quest(*row)
-            log(f"奏报 · 恢复待核实出征：{goal.source} {goal.level}级流寇 {goal.done}/{goal.total}，核实前不重复派兵")
+            if self.gameplay.bandit_confirm_progress:
+                log(f"奏报 · 恢复待核实出征：{goal.source} {goal.level}级流寇 {goal.done}/{goal.total}，核实前不重复派兵")
+            else:
+                log(f"奏报 · 发现上次出征记录 {goal.source} {goal.level}级流寇 {goal.done}/{goal.total}，本轮重新核对当前队列和任务")
         return self.turn
 
     def reserve(self, name):
@@ -87,7 +90,47 @@ def _wait_between_reports(task, phone, rules, stop, log, interval):
     return stop.is_set()
 
 
-def run_task_plan(task, phone, vision, database, stop, log, run_round, *, interval):
+class PollTimer:
+    """Only run at round boundaries or during idle waits, on the game worker itself."""
+    def __init__(self, stop, callback, seconds, *, immediate=False, clock=time.monotonic):
+        self.stop, self.callback, self.seconds, self.clock = stop, callback, seconds, clock
+        self.due = clock() + (0 if immediate else seconds)
+
+    def check(self):
+        if self.stop.is_set() or self.clock() < self.due:
+            return
+        self.due = self.clock() + self.seconds
+        self.callback()
+        # Merge missed ticks. Never queue a second visit behind a slow visit.
+        if self.clock() >= self.due:
+            self.due = self.clock() + self.seconds
+
+    def wait(self, interval, wait):
+        deadline = self.clock() + interval
+        if self.due > deadline:
+            if wait(interval):
+                return True
+            # Waking a little late must not push a due visit past the next round.
+            self.check()
+            return self.stop.is_set()
+        self.check()
+        while not self.stop.is_set():
+            now = self.clock()
+            if now >= deadline:
+                return False
+            if wait(max(0, min(self.due, deadline)-now)):
+                return True
+            self.check()
+        return True
+
+    def standalone(self):
+        while not self.stop.is_set():
+            self.check()
+            if self.stop.wait(max(0, self.due-self.clock())):
+                return
+
+
+def run_task_plan(task, phone, vision, database, stop, log, run_round, *, interval, poll=None, single_round=False):
     """Keep one budget and pending march across ordered rounds on the same connection."""
     rules = DesktopRules(database)
     with closing(rules.db), home_session():
@@ -102,15 +145,23 @@ def run_task_plan(task, phone, vision, database, stop, log, run_round, *, interv
         number = 1
         while not stop.is_set():
             run_round(number, visit_report)
-            if stop.is_set() or not rules.gameplay.repeat_task_plan:
+            if stop.is_set():
+                return
+            if single_round:
+                return
+            if not rules.gameplay.repeat_task_plan:
+                if poll:
+                    poll.standalone()
                 return
             log(f"第 {number} 轮结束，{interval // 60} 分钟后从首项重新执行")
-            if _wait_between_reports(task, phone, rules, stop, log, interval):
+            def wait(seconds):
+                return _wait_between_reports(task, phone, rules, stop, log, seconds)
+            if (poll.wait(interval, wait) if poll else wait(interval)):
                 return
             number += 1
 
 
-def run_report(task, phone, vision, database, stop, log, *, preview, scan, interval):
+def run_report(task, phone, vision, database, stop, log, *, preview, scan, interval, audit=None):
     """Standalone continuous report, preview or a single read-only scan."""
     track = not (preview or scan) and task.get("raid3") and getattr(phone, "mode", None) == "background"
     rules = DesktopRules(database) if track else Rules(database)
@@ -121,8 +172,15 @@ def run_report(task, phone, vision, database, stop, log, *, preview, scan, inter
             return
         if track:
             task = dict(task, report_turn=rules.track_report(log, rotating=False))
+        number = 0
         while not stop.is_set():
-            cycle([task], phone, vision, rules, stop, log, preview)
+            number += 1
+            with (audit(number) if audit and not preview else nullcontext()) as report:
+                if report:
+                    report.enter("任务奏报")
+                cycle([task], phone, vision, rules, stop, log, preview)
+                if report:
+                    report.groups["任务奏报"] = "已检查"
             if preview or stop.is_set():
                 return
             log(f"奏报 · 本轮结束，{interval // 60} 分钟后重新核对任务和队列")
