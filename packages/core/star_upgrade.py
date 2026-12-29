@@ -140,6 +140,18 @@ def dialog(reader, im):
                       if 210 <= x <= 265 and abs(cy-y-431) <= 8 and "/" in t]
             if labels == [f"{pairs[0][0]}/{pairs[0][1]}"]:
                 shards = pairs[0]
+        if not shards:
+            # On the 7/120 bar Windows OCR often joins the slash and 1 as n.
+            # Only recover a shortage, with a separate full-frame text vote.
+            votes = [reader.read(im,(203,y+417,70,29),s) for s in (2,3)]
+            if votes[0] == votes[1] and re.fullmatch(r"(?:0|[1-9]\d{0,3})/[1-9]\d{0,3}",votes[0]):
+                candidate = tuple(map(int,votes[0].split("/")))
+                labels = [t for t,x,cy in reader.labels(im)
+                          if 210 <= x <= 265 and abs(cy-y-431) <= 8 and "/" in t]
+                if (labels == votes[:1] and candidate[0] < candidate[1]
+                        and all(p == candidate for p in pairs)
+                        and not any(re.fullmatch(r"\d+/\d+",v) and v!=votes[0] for v in values)):
+                    shards = candidate
     button = None
     if shards and shards[0] >= shards[1] and progress is not None and progress < 25:
         price = im[y+417:y+445,190:285]
@@ -166,6 +178,18 @@ def close_dialog(task, state):
     return task.frame()
 
 
+def success_continue(reader, image):
+    lines=reader.labels(image)
+    if not isinstance(lines,(tuple,list)):
+        return
+    if (any(re.search("购买|支付|元宝|充值|兑换",t) for t,_,_ in lines)
+            or not any(t=="升星成功" and 178<x<298 and 181<y<234 for t,x,y in lines)):
+        return
+    points=[(x,y) for t,x,y in lines if t=="点击继续" and 184<x<292 and 766<y<837]
+    if len(points)==1:
+        return points[0]
+
+
 def submit(task, daily, name, state, *, original=None):
     key = "专属碎片升星·" + name
     if not state.button or state.progress is None or not state.shards:
@@ -173,16 +197,45 @@ def submit(task, daily, name, state, *, original=None):
     if daily.has_pending(key):
         task.log(f"升星 · {name}上次结果待核实，未重复提交")
         return False
-    if dialog(task.reader, task.frame()) != state:
+    current = task.frame()
+    if original is not None and name != GUIDED:
+        from hero_walk import modal_matches
+        if not modal_matches(original,current):
+            raise ReportRetry("升星 · 弹窗武将身份已变化，不提交")
+    if dialog(task.reader, current) != state:
         raise ReportRetry("升星 · 专属碎片、按钮或星级变化，不提交")
     entry = daily.record(key)
     task.click(state.button, 2)
     after = task.frame()
+    # Some versions return straight to attributes. Keep that frame as the
+    # first observation of the new segment instead of consuming it twice.
+    if (state.progress+1)%5==0 and not detail(after,GUIDED,guided=True):
+        from sampling import observe, task_capture
+        def result_screen(image):
+            point=success_continue(task.reader,image)
+            if point:
+                return "成功",point
+            if header(task.reader,image) or detail(image,GUIDED,guided=True):
+                return "武将",None
+        result_page=observe(task_capture(task),result_screen,initial=after,attempts=6,
+                            interval=.4,stop=task.stop)
+        if not result_page.value:
+            raise ReportRetry("升星 · 整星结算页待核实，不重复提交")
+        after=result_page.image
+        kind,point=result_page.value
+        if kind=="成功":
+            task.log(f"升星 · {name}整星结算，点击继续并核对星格")
+            task.click(point,1)
+            after=task.frame()
     popup = dialog(task.reader, after)
     if popup:
         after = close_dialog(task, popup)
     expected = state.progress + 1
     def result(image):
+        if original is not None and name != GUIDED:
+            if same_detail(original,image):
+                return detail(image, GUIDED, guided=True)
+            return
         if name == GUIDED and (original is None or not same_detail(original, image)):
             return
         return detail(image, name, guided=name == GUIDED)
@@ -205,6 +258,10 @@ def submit(task, daily, name, state, *, original=None):
 
 
 def promote(task, daily, target):
+    from hero_plan import active
+    if active() is not None:
+        from hero_walk import cultivate
+        return cultivate(task,daily,"star",target)
     from main_task import icon
     for i, name in enumerate(task.priority):
         card = task.hero_card(name, allow_menu=i == 0)

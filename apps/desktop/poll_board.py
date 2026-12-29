@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from gameplay import ALLIANCE_OPTIONS, CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, QUEUE_OPTIONS, building_order
+from gameplay import ALLIANCE_OPTIONS, CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, QUEUE_OPTIONS, WORK_POLL, building_order
 
 from plan_settings import MAP_OPTIONS, poll_options
 
@@ -49,7 +49,7 @@ class PollBoard(tk.Frame):
         tk.Label(title, text="城内队列", bg="white", fg="#17314a").pack(side="left")
         self.sort = ttk.Button(title, text="建筑升级顺序", command=self.configure_order)
         self.sort.pack(side="right")
-        for group, container in ((ALLIANCE_OPTIONS, self.ally_items), (QUEUE_OPTIONS, self.city)):
+        for group, container in ((ALLIANCE_OPTIONS, self.ally_items), ((*QUEUE_OPTIONS, WORK_POLL), self.city)):
             choices = line(container)
             for n, name in enumerate(group):
                 item = check(choices, name, name in data["items"])
@@ -60,8 +60,6 @@ class PollBoard(tk.Frame):
         for name in (MARCH_POLL, CAMPAIGN_POLL, MAIL_POLL):
             self.options[name] = check(rewards, name, name in data["items"])
             self.options[name].pack(side="left", padx=(0,12), pady=(0,4))
-        self.options[HEAL_POLL] = check(title, HEAL_POLL, HEAL_POLL in data["items"])
-        self.options[HEAL_POLL].pack(side="left", padx=12)
         rank = line(self.body)
         self.options[NOBILITY_POLL] = check(rank, NOBILITY_POLL, NOBILITY_POLL in data["items"])
         self.options[NOBILITY_POLL].pack(side="left")
@@ -71,13 +69,18 @@ class PollBoard(tk.Frame):
         self.options[RECRUIT_POLL].pack(side="left", padx=(0,12))
         self.options[MENGHUO_POLL] = check(recruit, "七擒孟获（每日必做有卡片时）", MENGHUO_POLL in data["items"])
         self.options[MENGHUO_POLL].pack(side="left")
+        healing = line(self.body)
+        self.options[HEAL_POLL] = check(healing, HEAL_POLL, HEAL_POLL in data["items"])
+        self.options[HEAL_POLL].pack(side="left")
+        tk.Label(healing, text="与居民工作分配分别计时，到期后最后执行", bg="white", fg="#537174").pack(side="left", padx=8)
         self.refresh()
 
     def snapshot(self):
         return dict(enabled=self.enabled.instate(["selected"]), expanded=self.expanded,
                     alliance=self.alliance.instate(["selected"]), alliance_open=self.alliance_open,
                     items=[k for k, item in self.options.items() if item.instate(["selected"])],
-                    healing_configured=True, campaign_configured=True, march_configured=True, recruit_configured=True, menghuo_configured=True, order=self.order.copy())
+                    healing_configured=True, nobility_configured=True, campaign_configured=True, work_configured=True,
+                    march_configured=True, recruit_configured=True, menghuo_configured=True, order=self.order.copy())
 
     def selection(self):
         data = self.snapshot()

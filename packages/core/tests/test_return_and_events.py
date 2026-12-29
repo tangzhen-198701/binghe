@@ -12,6 +12,31 @@ from test_beacon import board
 
 
 class Recovery(unittest.TestCase):
+    def test_list_and_detail_can_share_the_same_back_arrow(self):
+        from return_path import escape
+        im = np.zeros((846,476,3),np.uint8)
+        reader = Mock()
+        reader.labels.return_value = []
+        reader.read.return_value = ""
+        with patch("hero_training.first_card",return_value=(64,145)), \
+                patch("hero_training.is_roster",return_value=True), \
+                patch("main_task.icon",return_value=(64,806)):
+            self.assertEqual(escape(reader,im),("武将列表",(64,806)))
+
+    def test_history_close_requires_title_count_and_cross(self):
+        from return_path import escape
+        from test_troop_training import paste
+        from beacon import sample
+        im = np.zeros((846,476,3),np.uint8)
+        paste(im,np.pad(sample("nobility_close"),((3,3),(3,3),(0,0)),mode="reflect"),440,118)
+        reader = Mock()
+        reader.labels.return_value = []
+        for title,count,expected in (("切磋记录","今日剩余切磋次数:4",("切磋记录",(440,118))),
+                                     ("切磋记录","",None),("购买","今日剩余切磋次数:4",None)):
+            reader.read.side_effect = lambda im,box,*args: {
+                (184,100,107,35):title,(142,143,159,33):count}.get(box,"")
+            self.assertEqual(escape(reader,im),expected)
+
     def test_idle_building_detail_returns_through_verified_header(self):
         from return_path import escape
         image = np.zeros((846,476,3), np.uint8)

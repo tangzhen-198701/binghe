@@ -1,5 +1,5 @@
 """Follow a report to worn equipment. Auto-fill is a preview, never proof of cost."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 import cv2
@@ -94,6 +94,14 @@ def _item(lines, goal):
     if quality and not (quality in names[0] or _point(lines, quality, 230, 260)):
         return
     return names[0]
+
+
+def _known_mismatch(lines, goal):
+    quality = goal.quality or ("普通" if "普通" in goal.title else "")
+    if not quality or not _item(lines, replace(goal, title="", quality="")):
+        return False
+    visible = [q for q in ("普通", "稀有", "史诗", "传奇") if _point(lines, q, 230, 260)]
+    return len(visible) == 1 and visible[0] != quality
 
 
 def _detail(lines):
@@ -398,7 +406,7 @@ def _upgrade(task, history, action, item, goal, detail):
     if any("没有可消耗" in t or "不足" in t for t,_,_ in lines):
         task.log(f"{item} · {action}材料不足，关闭弹窗，不获取更多")
         task.click(close)
-        return True
+        return "short"
     if not _same_item(image,lines,action,item,goal,detail):
         task.log(f"{item} · 无法确认同一件装备，保留材料")
         task.click(close)
@@ -410,13 +418,13 @@ def _upgrade(task, history, action, item, goal, detail):
         else:
             task.log("锻造 · 石头图标或余额未确认，保留材料")
         task.click(close)
-        return True
+        return "short" if balance and balance[0] < balance[1] else "uncertain"
     before = None
     if fill:
         if not enabled(image,fill):
             task.log(f"{item} · 自动填充不可用，跳过{action}")
             task.click(close)
-            return True
+            return "uncertain"
         before = (_level(lines,action),image[433:632,39:439].copy())
         task.click(fill)
         image, lines = _read(task)
@@ -429,17 +437,30 @@ def _upgrade(task, history, action, item, goal, detail):
                 return False
             task.log(f"条件不满足 · {item} · 自动填充包含{'、'.join(selected)}，取消本次强化，未提交")
             task.click(close)
-            return True
+            return "short"
     first = _offer(task, image, lines, action, item, goal, detail, direct, before)
     if first:
         image, lines = _read(task)
+    result_state = "uncertain"
+    if not first and action == "锻造" and _same_item(image, lines, action, item, goal, detail):
+        if direct:
+            balance = _stone_balance(task.reader, image)
+        else:
+            pairs = [m.groups() for text,_,_ in lines
+                     if (m := re.fullmatch(r"(?:消耗)?锻造石:?([0-9]{1,8})/([1-9][0-9]{0,7})", text))]
+            balance = tuple(map(int, pairs[0])) if len(pairs) == 1 else None
+        if balance and balance[0] - balance[1] < task.policy.forge_stone_reserve:
+            task.log(f"条件不满足 · 锻造石 {balance[0]}/{balance[1]}，扣除预留后不足")
+            result_state = "short"
     if not first or first != _offer(task, image, lines, action, item, goal, detail, direct, before):
-        task.log(f"未执行 · {item} · 未能核实{action}等级、全部材料或预留量，保留材料")
+        if result_state != "short":
+            task.log(f"未执行 · {item} · 未能核实{action}等级、全部材料或预留量，保留材料")
     else:
         task.log(f"{item} · {action}前已复核 {', '.join(first.cost)}")
         if task.stop.is_set():
             raise InterruptedError
         entry = history.record("装备"+action)
+        result_state = "submitted"
         task.click(first.point)
         for _ in range(5):
             image, lines = _read(task)
@@ -477,11 +498,66 @@ def _upgrade(task, history, action, item, goal, detail):
     if not close or not (_direct_forge(lines) if direct else _panel(lines, action)):
         return False
     task.click(close)
-    return True
+    return result_state
+
+
+def _planned(task, history, goal, turn):
+    import hero_walk as walk
+    from hero_plan import MODE_LABELS
+    from quest import ReportRetry
+
+    mode = goal.equipment_mode
+    label = MODE_LABELS[mode]
+    try:
+        rows = turn.candidates(mode)
+        for rank, hero in enumerate(rows, 1):
+            name = hero["name"]
+            if not name or name.startswith("待核对"):
+                raise ReportRetry(f"{label} · 姓名待核对")
+            task.log(f"{label} · 方案 V{turn.plan['version']} 第{rank}位 {name}")
+
+            def same_hero(frame):
+                return walk.identify(frame, turn.roster["heroes"]) is hero
+
+            # 前往 can also open a detail page. Never wear on an unselected hero.
+            image = task.frame()
+            opened = walk.identify(image, turn.roster["heroes"])
+            if opened is not hero:
+                if opened:
+                    def detail_back(frame):
+                        if (walk.identify(frame, turn.roster["heroes"]) is opened
+                                and _equipment_tab(task.reader, frame, _labels(task.reader, frame))):
+                            return walk.icon(frame, "return")
+                    task.click(walk.stable(task, detail_back, "已打开武将的返回按钮"), 1)
+                current = walk.first(task, walk.roster(task))
+                image, _ = walk.seek(task, turn, current, hero)
+            result = _improve_hero(task, history, goal, name, image, same_hero, mode)
+            if result == "submitted":
+                return
+            if result not in ("short", "ineligible"):
+                raise ReportRetry(f"{label} · {name}身份、装备或结果未核实，不替换武将")
+            wait = result == "short" and turn.plan["wait_" + mode]
+            reason = "可用材料不足" if result == "short" else "无符合任务的装备"
+            last = rank == len(rows)
+            action = "等待下轮" if wait else "名单已检查完" if last else "继续检查下一位"
+            task.log(f"{label} · {name} · {reason}，{action}")
+            if wait or last:
+                return
+
+            # The equipment tab has no attribute-page star bar. Return to the
+            # roster and seek the next saved identity, even for reverse order.
+            def back(frame):
+                if same_hero(frame) and _point(_labels(task.reader, frame), "全部脱下", 480, 770):
+                    return walk.icon(frame, "return")
+            task.click(walk.stable(task, back, name + "装备页返回按钮"), 1)
+    except Exception:
+        turn.blocked = True
+        task.log(f"{label} · 核验中断，本轮禁止继续培养")
+        raise
 
 
 def improve(task, history, goal):
-    """Check one eligible item on the highest priority visible hero."""
+    """Apply all spend guards before selecting a wearer from the pinned plan."""
     from building_memory import furnace_level
     level = furnace_level()
     if level is not None and level < task.policy.equipment_furnace_level:
@@ -489,8 +565,10 @@ def improve(task, history, goal):
         return
     if level is None:
         task.log("装备 · 暂无火炉记录，须核实已开放的装备入口与操作按钮")
-    forge_only = "锻造" in goal.title
-    if forge_only and not task.policy.allow_equipment_forge:
+    if goal.equipment_mode == "enhance" and not task.policy.allow_equipment_enhance:
+        task.log("未执行 · 强化已禁用")
+        return
+    if goal.equipment_mode == "forge" and not task.policy.allow_equipment_forge:
         task.log("未执行 · 锻造已禁用")
         return
     if not task.preferences.allow_equipment_fodder:
@@ -499,6 +577,10 @@ def improve(task, history, goal):
                           "AND state='pending' LIMIT 1").fetchone():
         task.log("装备 · 上次强化或锻造结果待核实，本轮不再提交")
         return
+    from hero_plan import active
+    turn = active()
+    if turn is not None:
+        return _planned(task, history, goal, turn)
     name = task.preferences.priority[0]
     image = task.frame()
     if not training.is_hero(image, name):
@@ -516,13 +598,18 @@ def improve(task, history, goal):
             return training.same_detail(original,frame)
         return training.is_hero(frame,name)
 
+    return _improve_hero(task, history, goal, name, image, same_hero)
+
+
+def _improve_hero(task, history, goal, name, image, same_hero, mode=None):
+    forge_only = goal.equipment_mode == "forge"
     if not same_hero(image):
         task.log(f"装备 · 未核实{name}的详情，跳过")
         return
     lines = _labels(task.reader,image)
     if not _wear_button(image, lines):
         tab = _equipment_tab(task.reader,image,lines)
-        if not tab or tab[0] < 385 or not training.detail_level(task.reader, image, name):
+        if not tab or tab[0] < 385 or not training.detail_level(task.reader, image, training.FIRST if mode else name):
             task.log(f"{name} · 未确认右下角装备入口")
             return
         task.click(tab)
@@ -531,6 +618,10 @@ def improve(task, history, goal):
     if not wear or not same_hero(image):
         task.log(f"{name} · 未确认自动穿戴和全部脱下按钮")
         return
+    if mode:
+        fresh, labels = _read(task)
+        if not same_hero(fresh) or _wear_button(fresh, labels) != wear:
+            return
     task.click(wear)
     image, lines = _read(task)
     if not same_hero(image) or not _point(lines,"全部脱下",480,770):
@@ -538,6 +629,8 @@ def improve(task, history, goal):
     slots = gear_icons.worn_slots(image, wear[1])
     if not slots:
         task.log(f"条件不满足 · {name} · 自动穿戴后未见可确认的穿戴装备")
+        if mode and gear_icons.empty_slots(image, wear[1]):
+            return "ineligible"
         return
     for slot in slots:
         # The upper tile is a hero-specific relic. Only the worn row sits
@@ -554,6 +647,8 @@ def improve(task, history, goal):
         if (close and _point(lines, "装备详情", 140, 210)
                 and _point(lines,"脱下",205,245) and _point(lines,"更换",248,285)
                 and not _item(lines, goal)):
+            if mode and not _known_mismatch(lines, goal):
+                return
             task.log("装备 · 未核实任务要求的装备名称和品质，关闭详情并查看下一件")
             task.click(close)
             continue
@@ -563,26 +658,42 @@ def improve(task, history, goal):
             return
         item = _item(lines, goal)
         level = _level(lines, "强化")
+        if mode and not item:
+            return
         if not item or (goal.level and level is not None and level >= goal.level):
             task.click(close)
             continue
-        task.log(f"{name} · 检查{item}强化和锻造")
+        legendary = item.startswith("传奇") or _point(lines,"传奇",230,260)
+        if forge_only and not (legendary and buttons.get("锻造")):
+            task.click(close)
+            continue
+        result = None
         if not forge_only:
+            task.log(f"{name} · 检查{item}强化")
             task.click(buttons["强化"])
-            if not _upgrade(task, history, "强化", item, goal, image):
+            result = _upgrade(task, history, "强化", item, goal, image)
+            if not result:
                 return
             image, lines = _read(task)
             buttons = _detail(lines)
             if not buttons or _item(lines, goal) != item:
                 return
-        legendary = item.startswith("传奇") or _point(lines,"传奇",230,260)
-        if (task.policy.allow_equipment_forge and legendary and buttons.get("锻造")
+            legendary = item.startswith("传奇") or _point(lines,"传奇",230,260)
+        # Unmanaged runs retain their combined action. A saved account order
+        # can only spend for the particular action requested by this row.
+        if (mode != "enhance" and task.policy.allow_equipment_forge and legendary and buttons.get("锻造")
                 and (enabled(image, buttons["锻造"]) or gear_icons.red_button(image, buttons["锻造"]))):
+            task.log(f"{name} · 检查{item}锻造")
             task.click(buttons["锻造"])
-            if not _upgrade(task, history, "锻造", item, goal, image):
+            result = _upgrade(task, history, "锻造", item, goal, image)
+            if not result:
                 return
             image, lines = _read(task)
         close = gear_icons.close_corner(image)
-        if close and _detail(lines) and _item(lines, goal) == item:
-            task.click(close)
-        return
+        if not close or not _detail(lines) or _item(lines, goal) != item:
+            return
+        task.click(close)
+        if mode == "forge" and result is None:
+            continue
+        return result
+    return "ineligible"

@@ -106,6 +106,53 @@ class RecruitmentTests(unittest.TestCase):
         self.daily.confirm.assert_called_once()
         self.assertEqual(verdict([c.args[0] for c in self.task.log.call_args_list])[0], "有成功记录")
 
+    def hero_result(self):
+        self.green(0)
+        self.task.stop.wait.return_value = False
+        hero = np.zeros_like(self.home)
+        hero[780:816,360:452] = (0,190,0)
+        words = {774:"恭喜获得精英武将一马谡",632:"武将技能",776:"分享",812:"点击任意位置继续"}
+        def read(im, box, scale):
+            if box[1] == 562:
+                return "招募一次免费" if im is self.image and box[0] < 200 else "招募一次1"
+            return words.get(box[1], "")
+        self.task.reader.read.side_effect = read
+        return hero
+
+    def test_ordinary_new_hero_then_reward_avoids_share_and_paid_redraw(self):
+        from test_beacon import canvas
+        hero = self.hero_result()
+        reward = canvas(("rewards",238,180))
+        reward[745:800,135:340] = (36,196,255)
+        paid = self.image.copy()
+        paid[560:615,36:210] = (36,196,255)
+        # The showcase can stay visible for a frame after continuing.
+        self.task.frame.side_effect = [self.image, self.image, hero, hero.copy(), hero.copy(), reward,
+                                       reward.copy(), paid, paid.copy(), self.home]
+        recruit(self.task, self.daily)
+        self.assertEqual(self.task.click.call_args_list,
+                         [call((123,587),3), call((238,830)), call((238,530)), self.back])
+        self.daily.confirm.assert_called_once_with(self.daily.record.return_value)
+
+    def test_new_hero_alone_does_not_confirm_or_repeat_draw(self):
+        hero = self.hero_result()
+        self.task.frame.side_effect = [self.image, self.image, hero, hero.copy(),
+                                       self.image, self.image, self.home]
+        recruit(self.task, self.daily)
+        self.assertEqual(self.task.click.call_args_list, [call((123,587),3), call((238,830)), self.back])
+        self.daily.confirm.assert_not_called()
+
+    def test_new_hero_must_be_verified_and_never_dismissed_twice(self):
+        from quest import ReportRetry
+        hero = self.hero_result()
+        for second, extra in [(self.home, []), (hero.copy(), [call((238,830))])]:
+            self.task.click.reset_mock()
+            self.task.frame.side_effect = [self.image, self.image, hero, second] + [hero]*10
+            with self.assertRaises(ReportRetry):
+                recruit(self.task, self.daily)
+            self.assertEqual(self.task.click.call_args_list, [call((123,587),3)] + extra)
+            self.daily.confirm.assert_not_called()
+
     def test_stale_or_pending(self):
         self.green(0)
         self.task.reader.read.side_effect = ["免费", "招募一次1", "", "免费"]

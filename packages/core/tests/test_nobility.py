@@ -34,10 +34,16 @@ class NobilityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gameplay._parse(dict(data, nobility_claim=bad))
         config = poll_options(None, None, gameplay.BUILDING_ORDER)
-        self.assertNotIn(n.NOBILITY_POLL, config["items"])
+        self.assertIn(n.NOBILITY_POLL, config["items"])
+        legacy = dict(config, items=[], alliance=False, enabled=False)
+        migrated = poll_options(legacy, None, gameplay.BUILDING_ORDER)
+        self.assertIn(n.NOBILITY_POLL, migrated["items"])
+        self.assertFalse(migrated["enabled"])
+        opted_out = poll_options(dict(legacy, nobility_configured=True), None, gameplay.BUILDING_ORDER)
+        self.assertNotIn(n.NOBILITY_POLL, opted_out["items"])
         config.update(items=[n.NOBILITY_POLL], alliance=False)
         saved = poll_options(config, None, gameplay.BUILDING_ORDER)
-        self.assertIn(n.NOBILITY_POLL, saved["items"])
+        self.assertEqual(saved["items"].count(n.NOBILITY_POLL), 1)
         self.assertIn(("轮询任务", n.NOBILITY_POLL, ""), inventory([], gameplay.current_rules(), config))
         d = self.fake()
         with patch.object(n,"run_nobility") as run, patch.multiple(polling,
@@ -95,6 +101,18 @@ class NobilityTests(unittest.TestCase):
             row = next(row for row in audit.rows() if row[1] == n.NOBILITY_POLL)
             self.assertEqual(row[2], expected, row)
 
+    def test_chest_position_change_keeps_new_frame_and_stops_before_claim(self):
+        d = self.fake()
+        page = n.Detail((333,168),(420,168),(65,805))
+        d.frame.return_value = d.last.copy()
+        with patch.object(n, "timer", return_value=None), patch.object(n, "detail", return_value=None), \
+                patch("frame_diagnostics.failure") as failure, self.assertRaisesRegex(n.Pause, "详情页不稳定"):
+            n.chest(d, page)
+        failure.assert_called_once()
+        self.assertIs(failure.call_args.args[2], d.frame.return_value)
+        d.tap.assert_not_called()
+        d.record.assert_not_called()
+
     def test_timer_conflicts_and_unknown_never_tap(self):
         d = self.fake()
         page = n.Detail((333,168),(420,168),(65,805))
@@ -114,6 +132,10 @@ class NobilityTests(unittest.TestCase):
                 self.assertEqual(bool(result), label in ("免费","确认","领取"))
             d.reader.labels.return_value = [("爵位经验",240,230),("消耗元宝",175,310),("确认",237,520)]
             self.assertIsNone(n.gift_prompt(d.reader,d.last))
+            d.reader.labels.return_value = [("今日获得爵位经验500",237,390),
+                                            ("当前连续登录天数30",237,422),
+                                            ("明日可领取爵位经验500",237,456)]
+            self.assertEqual(n.gift_prompt(d.reader,d.last), ((440,200), None))
 
     def test_gift_once_confirm_exit_and_recheck(self):
         d = self.fake()
@@ -145,6 +167,72 @@ class NobilityTests(unittest.TestCase):
             self.assertEqual(d.tap.call_count,2)
             d.confirm.assert_not_called()
             self.assertEqual(verdict([d.report.call_args.args[0]])[0],"待核实")
+
+    def test_chest_timer_without_red_dot_needs_cross_and_other_anchors(self):
+        from quest import game_sample
+        im = self.fake().last
+        def place(name,x,y):
+            tile = np.pad(game_sample(name),((3,3),(3,3),(0,0)),mode="reflect")
+            h,w = tile.shape[:2]
+            im[y-h//2:y-h//2+h,x-w//2:x-w//2+w] = tile
+        for key,x,y in (("title",238,24),("level",166,89),("chest",420,167)):
+            place("nobility_"+key,x,y)
+        self.assertIsNone(n.detail(im))
+        place("back",64,811)
+        self.assertIsNone(n.detail(im))
+        plus = game_sample("nobility_plus")[4:-4,4:-4]
+        im[153:182,317:350] = np.pad(plus,((3,3),(3,3),(0,0)),mode="reflect")
+        self.assertIsNone(n.icon(im,"plus",(285,110,375,270)))
+        self.assertEqual(n.detail(im),n.Detail((333,167),(420,167),(64,811)))
+        im[140:199,380:455] = 0
+        self.assertIsNone(n.detail(im))
+
+    def test_badged_chest_requires_lid_body_dot_and_stable_detail(self):
+        import cv2
+        from quest import game_sample
+        d = self.fake()
+        im = d.last
+        for name,x,y in (("nobility_title",238,24),("nobility_level",166,89),
+                         ("nobility_plus",333,167),("back",64,811)):
+            tile = np.pad(game_sample(name),((3,3),(3,3),(0,0)),mode="reflect")
+            h,w = tile.shape[:2]
+            im[y-h//2:y-h//2+h,x-w//2:x-w//2+w] = tile
+        body = cv2.resize(game_sample("nobility_chest"),(51,29))
+        im[151:186,392:449] = np.pad(body,((3,3),(3,3),(0,0)),mode="reflect")
+        im[167:181,408:420] = (10,170,230)  # gold lock plate
+        self.assertIsNone(n.detail(im))
+        cv2.circle(im,(448,150),7,(20,20,235),-1)
+        self.assertIsNone(n.icon(im,"chest",(373,133,470,199),.74))
+        self.assertEqual(n.detail(im),n.Detail((333,167),(420,168),(64,811)))
+        for x,y,w,h in ((390,153,49,11),(390,165,52,24),(310,140,48,52),
+                        (118,65,100,40),(200,5,75,38),(10,770,110,75)):
+            missing = im.copy()
+            missing[y:y+h,x:x+w] = 0
+            self.assertIsNone(n.detail(missing))
+            d.frame.return_value = missing
+            self.assertIsNone(n.stable(d,n.detail))
+        d.tap.assert_not_called()
+
+    def test_delayed_entry_only_resamples_and_never_reopens(self):
+        page = n.Detail((333,168),(420,168),(65,805))
+        for frames in ([None,page,None,page,page], [None]*5):
+            d = self.fake()
+            d.reader.read.return_value = ""
+            d.has_pending.return_value = True
+            with patch.object(n,"entry",return_value=(93,48)), patch.object(n,"detail",
+                    side_effect=frames+([page,page] if frames[-1] else [])), \
+                    patch.object(n,"chest") as chest, patch.object(n,"queue_map",return_value="城内"), \
+                    patch("frame_diagnostics.failure") as failure:
+                if frames[-1]:
+                    n.run_nobility(d)
+                    chest.assert_called_once_with(d,page)
+                    failure.assert_not_called()
+                else:
+                    with self.assertRaises(n.Pause):
+                        n.run_nobility(d)
+                    failure.assert_called_once()
+                    chest.assert_not_called()
+                self.assertEqual(sum(c.args[:2]==(93,48) for c in d.tap.call_args_list),1)
 
     def test_pending_card_stays_out_of_modal_and_returns_to_town(self):
         d = self.fake()

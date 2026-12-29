@@ -368,10 +368,14 @@ class MainTests(unittest.TestCase):
         reader.read.side_effect = ["01:00:00"]*2+["132","02:12:00"]*2
         stop.wait.return_value = stop.is_set.return_value = False
         task = MainTask(reader,lambda:next(frames),tap,stop,Mock(),200,Mock())
-        with patch("speedups.inventory",side_effect=[stock]*4+[[minute]]*3), patch(
+        with patch("frame_diagnostics.failure") as diagnostic, patch("speedups.inventory",side_effect=[stock]*4+[[minute]]*3), patch(
                 "main_task.build_timer",side_effect=[11535,11534,None,11534,7932,7931]):
             task.build()
         self.assertEqual([c.args for c in tap.call_args_list],[(241,624,1)]*2)
+        diagnostic.assert_called_once()
+        self.assertIs(diagnostic.call_args.args[2],closed)
+        self.assertIn("132分钟",diagnostic.call_args.args[3])
+        self.assertIn("待核实",diagnostic.call_args.args[3])
 
     def test_slider_single_digit_still_requires_matching_duration(self):
         from main_task import selected_count
@@ -387,6 +391,22 @@ class MainTests(unittest.TestCase):
         image[550:560,366:371] = 255
         reader.read.side_effect = [""]
         self.assertIsNone(selected_count(reader,image,(241,624),60,3))
+
+    def test_two_digit_slider_requires_exact_inventory_and_duration(self):
+        from main_task import selected_count
+        from speedups import examples, slider_pair
+        image = self.build_frame("title","use","gold","total","corner")
+        crop = image[537:574,348:420]
+        for x, digit in ((23,"4"),(37,"1")):
+            mask = next(mask for label,mask in examples() if label == digit)
+            crop[10:26,x:x+12] = (mask[:,:,None]>.5)*255
+        self.assertEqual(slider_pair(crop),41)
+        for limit, duration, expected in ((59,"00:41:00",41),(40,"00:41:00",None),(59,"00:42:00",None)):
+            reader=Mock()
+            reader.read.side_effect = ["",duration]*2
+            self.assertEqual(selected_count(reader,image,(241,624),1,limit),expected)
+        crop[1,1] = 255
+        self.assertIsNone(slider_pair(crop))
 
     def test_batch_rejects_excess_or_inconsistent_duration(self):
         from main_task import selected_count

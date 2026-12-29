@@ -85,6 +85,30 @@ def slider_digit(crop):
     return votes[0] if votes[0] == votes[1] else None
 
 
+def slider_pair(crop):
+    """Two centered, separate digits. The caller also verifies total time."""
+    if crop.shape != (37,72,3):
+        return None
+    votes = []
+    for threshold in (155,175):
+        mask = (crop.min(axis=2)>threshold).astype(np.uint8)
+        boxes = sorted(cv2.connectedComponentsWithStats(mask)[2][1:].tolist())
+        if len(boxes) != 2:
+            return None
+        left,right = boxes
+        if (abs(left[0]+right[0]+right[2]-72)>6
+                or not 0 <= right[0]-left[0]-left[2] <= 4
+                or abs(left[1]-right[1])>2 or abs(left[3]-right[3])>2):
+            return None
+        masks = []
+        for x,y,w,h,_ in boxes:
+            if not (3 <= w <= 12 and 9 <= h <= 16 and abs(y+h/2-18)<=3):
+                return None
+            masks.append(cv2.resize(mask[y:y+h,x:x+w].astype(np.float32),(12,16)))
+        votes.append(_digits(masks))
+    return votes[0] if votes[0] == votes[1] else None
+
+
 def _digits(masks, extra=()):
     digits = ""
     for mask in masks:

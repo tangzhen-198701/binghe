@@ -13,7 +13,7 @@ from beacon import locate
 from construction import _back, _close_sheet, _drawer_top, _find, refill_button
 from sampling import observe, task_capture, stable_task as _stable
 from quest import match_icon, reference, return_to_town
-from town_queue import _collapse, queue_map
+from town_queue import _collapse, queue_map, white_timer
 
 CAMPS = {"步兵营": "infantry", "弓兵营": "archer", "骑兵营": "cavalry"}
 
@@ -118,7 +118,7 @@ def queue_rows(reader, im, *, busy_shortcuts=False):
             t in ("空闲", "空闲中") for t in _words(reader, panel, (60, y-5, 110, 26))
         ):
             rows[camp] = ("空闲中", (shortcut[0], top + shortcut[1]))
-        elif _training_timer(reader, im, top+y):
+        elif _training_timer(reader, im, top+y) or white_timer(reader, panel, y+10):
             rows[camp] = ("训练中", (shortcut[0], top + shortcut[1]) if busy_shortcuts else None)
         elif _status_matches(reader, im, top+y, "空闲中"):
             rows[camp] = ("空闲中", (shortcut[0], top + shortcut[1]))
@@ -238,7 +238,7 @@ def training_menu(reader, im, camp):
         return x, y
 
 
-def blank_snow_below(im, menu_point, *, allow_above=False):
+def blank_snow_below(im, menu_point, *, allow_above=False, wall=False):
     """Find a clear snow patch outside the radial menu, buildings and HUD."""
     if not isinstance(im,np.ndarray) or im.shape != (846,476,3):
         return
@@ -251,14 +251,24 @@ def blank_snow_below(im, menu_point, *, allow_above=False):
         above = [(u,v) for u in range(70,431,30) for v in range(180,331,30)
                  if v <= y-220]
         candidates.extend(sorted(above,key=lambda p:(p[0]-x)**2+(p[1]-(y-235))**2))
-    for u,v in candidates:
-        patch = im[v-20:v+21,u-20:u+21]
+    def clear(u,v,radius):
+        patch = im[v-radius:v+radius+1,u-radius:u+radius+1]
         b,g,r = patch.mean(axis=(0,1))
-        if (170 <= b <= 255 and 100 <= g <= 245 and 75 <= r <= 240
+        return (170 <= b <= 255 and 100 <= g <= 245 and 75 <= r <= 240
                 and 10 <= b-g <= 80 and 5 <= g-r <= 45
                 and patch.std(axis=(0,1)).max() <= 4
-                and np.ptp(patch,axis=(0,1)).max() <= 24):
+                and np.ptp(patch,axis=(0,1)).max() <= 24)
+
+    for u,v in candidates:
+        if clear(u,v,20):
             return u,v
+    # Water occupies the lower map at the city wall. Look between buildings
+    # above the menu, retaining the snow color and texture checks.
+    if wall and allow_above:
+        for v in range(180, min(331, y-219), 15):
+            for u in range(430,69,-15):
+                if clear(u,v,16):
+                    return u,v
 
 
 def camp_menu_close(reader, im):
@@ -281,7 +291,23 @@ def camp_menu_close(reader, im):
             return blank_snow_below(im,point)
 
 
-def _tiers(im, at_end=False):
+def _second_tier_badge(im, x):
+    """Check the isolated white numeral, excluding the bright portrait rim."""
+    from caravan_levels import _digit
+    patch = im[439:457, x-8:x+9].min(axis=2)
+    for threshold in (185, 195):
+        _, labels, boxes, _ = cv2.connectedComponentsWithStats((patch > threshold).astype(np.uint8))
+        digits = [(i, a, b, w, h) for i, (a, b, w, h, _) in enumerate(boxes[1:], 1)
+                  if 10 <= h <= 16 and 5 <= w <= 11 and abs(a + w/2 - 8) <= 3]
+        if len(digits) != 1:
+            return False
+        i, a, b, w, h = digits[0]
+        if _digit((labels[b:b+h, a:a+w] == i).astype(np.uint8) * 255) != 2:
+            return False
+    return True
+
+
+def _tiers(im, at_end=False, *, tuntian=False):
     """Left to right, coloured tiers precede grey locked tiers."""
     strip = cv2.cvtColor(im[364:465], cv2.COLOR_BGR2GRAY)
     disks = cv2.HoughCircles(strip, cv2.HOUGH_GRADIENT, 1, 55, param1=65, param2=19,
@@ -291,10 +317,20 @@ def _tiers(im, at_end=False):
     centers = sorted(round(float(x)) for x,y,_ in disks[0] if abs(y-50) <= 4 and 39 <= x <= 437)
     if (len(centers) < 4 or any(not 82 <= b-a <= 92 for a,b in zip(centers, centers[1:]))):
         return
-    active, selected = [], []
+    selected = [x for x in centers if 47 <= x <= 428 and all(
+        (im[y-6:y+7, u-6:u+7].min(axis=2) > 128).sum() > 12
+        for u in (x-41, x+41) for y in (373,455))]
+    active = []
     locked = False
     fractions = [(cv2.cvtColor(im[392:435,x-27:x+27],cv2.COLOR_BGR2HSV)[:,:,1]>60).mean()
                  for x in centers]
+    if tuntian:
+        # The grey armour leaves little colour. Only accept the already
+        # selected tier 2 and a complete, unambiguous locked boundary.
+        if (len(centers) == 5 and selected == [centers[1]] and min(fractions[:2]) >= .20
+                and max(fractions[2:]) < .03 and _second_tier_badge(im, centers[1])):
+            return centers[1], True
+        return
     for index,(x,fraction) in enumerate(zip(centers,fractions)):
         if fraction < .12:
             locked = True
@@ -306,9 +342,6 @@ def _tiers(im, at_end=False):
             continue
         else:
             return
-        if all((im[y-6:y+7, u-6:u+7].min(axis=2) > 128).sum() > 12
-               for u in (x-41, x+41) for y in (373,455) if 6 <= u <= 469) and 47 <= x <= 428:
-            selected.append(x)
     if not active:
         return "right"
     if not locked and not at_end:
@@ -329,6 +362,7 @@ class Batch:
     count: int
     missing: tuple
     button: tuple
+    verified_level: int | None = None
 
 
 def _running(reader, im, batch=None):
@@ -392,9 +426,16 @@ def offer(reader, im, camp, at_end=False):
     if not title and camp == "弓兵营":
         title = next((t for t in _words(reader, im, (175,305,166,55))
                       if re.fullmatch(r"(?:弓兵|弓手|弓箭手|射手)[一-龥]{0,6}", t)), None)
+    if not title and not promotion and camp in ("步兵营", "弓兵营"):
+        expected = "屯田" + camp[:2]
+        votes = list(_words(reader, im, (210,314,99,38)))
+        if votes.count(expected) >= 2 and not any(
+                t != expected and t in ("屯田步兵", "屯田弓兵", "屯田骑兵") for t in votes):
+            title = expected
     if not title:
         return
-    tiers = _tiers(im, at_end)
+    tuntian = title.startswith("屯田")
+    tiers = _tiers(im, at_end, tuntian=tuntian)
     if not tiers or isinstance(tiers, str):
         return tiers
     x, highest = tiers
@@ -420,10 +461,14 @@ def offer(reader, im, camp, at_end=False):
             missing.append(resource)
         if (cost.min(axis=2) > 165).sum() < 45:
             return
-    return Batch(title, quantity, tuple(missing), (280+button[0],680+button[1]))
+    # The special layout only passes _tiers with a verified tier-2 badge.
+    return Batch(title, quantity, tuple(missing), (280+button[0],680+button[1]),
+                 verified_level=2 if tuntian else None)
 
 
-def selected_level(reader, im):
+def selected_level(reader, im, batch):
+    if batch.verified_level is not None:
+        return batch.verified_level
     tiers = _tiers(im, True)
     if not isinstance(tiers, tuple) or not tiers[1]:
         return
@@ -494,7 +539,7 @@ def _choose(task, phone, camp, minimum=None):
             task.click(result[1], 1)
             continue
         if isinstance(result, Batch) and minimum:
-            level = _stable(task, lambda im: selected_level(task.reader, im)
+            level = _stable(task, lambda im: selected_level(task.reader, im, result)
                             if offer(task.reader, im, camp, at_end) == result else None, 3)
             if not level or level < minimum:
                 task.log(f"训练 · 条件不满足，最高等级 {level or '未读清'}，要求至少 {minimum} 级")
@@ -591,7 +636,7 @@ def _submit(task, phone, db, camp, batch, minimum=None):
             task.click(close, 1)
         updated = _stable(task, lambda im: offer(task.reader, im, camp, True))
         if (not isinstance(updated, Batch) or updated.missing
-                or (minimum and (selected_level(task.reader, task.last_image) or 0) < minimum)
+                or (minimum and (selected_level(task.reader, task.last_image, updated) or 0) < minimum)
                 or (updated.title, updated.count) != (batch.title, batch.count)):
             task.log("训兵 · 未确认同一批次资源充足，未再次训练")
             return
@@ -727,13 +772,15 @@ def _open_camp(task, phone, db, camp):
 
 def collect_and_train(task, phone, db, page):
     """Visit finished camps before idle ones, refreshing after each trip."""
+    from frame_diagnostics import failure
     if not task.policy.train_troops:
         return page
     visited = set()
+    reread = False
     while page is not None and len(visited) < len(CAMPS):
         rows = queue_rows(task.reader, page)
         if not rows:
-            task.log("训兵 · 未读清兵营状态")
+            failure(task.log,"训兵",page,"未读清兵营状态")
             break
         db.execute("CREATE TABLE IF NOT EXISTS troop_training(camp TEXT PRIMARY KEY, state TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS troop_checked(camp TEXT PRIMARY KEY, stamp INTEGER)")
@@ -746,6 +793,7 @@ def collect_and_train(task, phone, db, page):
             if status == "训练中" and state == "pending":
                 if _stable(task, lambda im: queue_rows(task.reader, im).get(camp), 3) == rows[camp]:
                     _state(db, camp, "confirmed")
+                    states[camp] = "confirmed"
             elif status == "待领取" and state in (None, "confirmed"):
                 break
             elif (status == "待领取" and state in ("claiming", "collected")
@@ -758,6 +806,26 @@ def collect_and_train(task, phone, db, page):
                     or (task.policy.train_idle_camps and state in (None, "confirmed"))):
                 break
         else:
+            if not visited:
+                short = two_camp_drawer(task.reader,page,rows)
+                partial = not short and len(rows) < len(CAMPS)
+                if partial and not reread:
+                    # Refresh the entire drawer once. Never merge positions across frames.
+                    page = task_capture(task)(.4)
+                    reread = True
+                    continue
+                summary = "，".join(name + (rows[name][0] if name in rows else "未读清")
+                                   for name in CAMPS if not short or name in rows)
+                if any(states.get(name) in ("pending","claiming","collected") for name in rows):
+                    reason = "上次操作待核实，等待复查"
+                elif any(status == "空闲中" for status,_ in rows.values()):
+                    reason = "空闲开训未启用，条件不满足"
+                else:
+                    reason = "暂无可操作队列"
+                if partial:
+                    failure(task.log,"训兵",page,f"{summary}，{reason}")
+                else:
+                    task.log(f"训兵 · {summary}，{reason}")
             break
         visited.add(camp)
         if _stable(task, lambda im: queue_rows(task.reader, im).get(camp), 3) != (status, point):
@@ -776,7 +844,6 @@ def collect_and_train(task, phone, db, page):
             else:
                 task.log(f"训兵 · {camp}未核实最高可训等级、数量或蓝色训练按钮")
         else:
-            from frame_diagnostics import failure
             failure(task.log, "训兵", task.last_image, f"{camp}领取或定位结果不明，等待复查")
         if not handled and not queue_map(task.frame()):
             _leave_training(task, None)

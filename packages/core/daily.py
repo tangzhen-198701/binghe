@@ -853,13 +853,17 @@ class Daily:
                       and self.reader.read(self.last,(307,785,93,47),4) == "切磋"))):
             return "演武场"
 
-    def arena_history_row(self, remaining, portrait):
-        """Only the newest attack may corroborate a missed settlement. Ignore defenses."""
+    def arena_history_open(self):
         im = self.last
         title = self.reader.read(im, (184,100,107,35), 4)
         cross = self.refs[7][103:121,430:449]
         score = cv2.matchTemplate(im[99:140,419:461], cross, cv2.TM_CCOEFF_NORMED).max()
-        check(title == "切磋记录" and score >= .78, "未核实切磋记录和关闭按钮，停止点击")
+        return title == "切磋记录" and score >= .78
+
+    def arena_history_row(self, remaining, portrait):
+        """Only the newest attack may corroborate a missed settlement. Ignore defenses."""
+        im = self.last
+        check(self.arena_history_open(), "未核实切磋记录和关闭按钮，停止点击")
         count = self.reader.read(im, (142,143,159,33), 4)
         if not re.search(rf"切磋次数[:,;]?{remaining-1}$", count):
             return
@@ -889,6 +893,10 @@ class Daily:
                   "未确认演武场切磋记录入口，不点击")
         self._click(439,82)
         self.arena_frame(1.5)
+        for _ in range(4):
+            if self.arena_history_open():
+                break
+            self.arena_frame(.5)
         first = self.arena_history_row(remaining, portrait)
         self.arena_frame(.5)
         second = self.arena_history_row(remaining, portrait)
@@ -1418,7 +1426,8 @@ class Daily:
                 if self.gather_button():
                     break
             except ReportRetry as exc:
-                self.report("采集 ·",exc)
+                from frame_diagnostics import failure
+                failure(self.report,"采集",self.last,str(exc))
                 break
         if not self.home() or search_panel(self.last):
             if not recover_map:

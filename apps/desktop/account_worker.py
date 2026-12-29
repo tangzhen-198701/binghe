@@ -25,6 +25,7 @@ def run(job):
     from diagnostics import configure
     from gameplay import load_rules, rule_session
     from home_actions import home_session
+    from poll_clock import skip_browser
     from desktop_runtime import DesktopExecutor
     from web_ready import wait_ready
 
@@ -37,13 +38,19 @@ def run(job):
     state = BASE / "profiles" / "accounts" / key
     rotation.account_state = state
     state.mkdir(parents=True, exist_ok=True)
-    configure(state / "logs")
+    log_dir = state / "logs"
+    configure(log_dir)
     events = Events()
+    if skip_browser(job, state, policy, events.put):
+        return
     templates = BASE / "profiles"
     executor = DesktopExecutor(events, profiles=state, vision=Vision(templates))
     executor.account = key
     executor.account_label = job.get("label", "")
     executor.templates = templates
+    if not job["preview"]:
+        from hero_plan import Turn
+        rotation.hero_turn = Turn(state, events.put)
 
     def listen():
         try:
@@ -53,7 +60,9 @@ def run(job):
             executor.stop.set()
 
     threading.Thread(target=listen, daemon=True).start()
-    with rule_session(policy), home_session(), closing(BrowserConnection("background", headless=job["headless"])) as browser:
+    with rule_session(policy), home_session(), closing(
+        BrowserConnection("background", headless=job["headless"], log_dir=log_dir)
+    ) as browser:
         browser.quality_log = events.put
         events.put("等待游戏就绪")
         wait_ready(browser, browser.capture_game, lambda frame: True, executor.stop, events.put)
@@ -61,6 +70,11 @@ def run(job):
             raise InterruptedError
         if job["preview"]:
             events.put("只读连接成功 · 已取得游戏画面，未核对角色")
+            return
+        if job.get("hero_scan"):
+            from hero_walk import scan_account
+            with executor.daily_session(browser) as daily:
+                scan_account(daily, force=True)
             return
         # Acquire the Chrome profile lock before writing any account state.
         (state / "tasks.json").write_text(json.dumps([job["report"]], ensure_ascii=False), encoding="utf8")

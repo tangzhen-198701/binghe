@@ -302,6 +302,18 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(len(d.taps),3)
         self.assertEqual(d.db.execute("SELECT state FROM actions").fetchone(),("confirmed",))
 
+    def test_world_between_personal_and_ally_reopens_only_the_board(self):
+        from quest import reference
+        from extra_tasks import treasure_entry
+        world, personal, ally = reference("daily/15"), board(), board(ALLY,left=0)
+        d = self.replay(world,world,personal,personal,ally)
+        visit(d,ALLY)
+        self.assertEqual(d.taps, [treasure_entry(world), (352,300)])
+        self.assertEqual(d.db.execute("SELECT COUNT(*) FROM actions").fetchone(), (0,))
+        d = self.replay(world,canvas())
+        visit(d,ALLY)
+        self.assertFalse(d.taps)
+
     def test_reopening_sheet_rechecks_remaining_instead_of_blind_dispatch(self):
         from extra_tasks import run_treasure
         from quest import reference

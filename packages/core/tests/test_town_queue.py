@@ -33,6 +33,16 @@ class TownQueueTests(unittest.TestCase):
         bare[366:394,241:262] = reference("collapse_queue")
         self.assertFalse(is_drawer_open(bare))
 
+    def test_translucent_handle_needs_matching_lit_inner_chevron(self):
+        image = self.city.copy()
+        image[367:397,7:9] = image[367:397,27:29] = 60
+        self.assertIsNone(drawer_handle(image))  # inner and outer centres differ
+        image[367:397,7:10] = image[367:397,26:29] = 90
+        self.assertEqual(drawer_handle(image),(18,382))
+        self.assertIsNone(drawer_handle(image//2))
+        image[371:393,11:25] = image[371:393,11:25][:,::-1].copy()
+        self.assertIsNone(drawer_handle(image))
+
     def test_overlay_and_target_card_never_tapped(self):
         search = reference("raid7").copy()
         search[722:] = reference("raidqueue")[722:]

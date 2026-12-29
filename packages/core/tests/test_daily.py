@@ -791,6 +791,13 @@ class ReportArenaTests(unittest.TestCase):
         }.get(box,original(im,box,*args))
         return history
 
+    def test_history_waits_for_popup_without_clicking_again(self):
+        self.history_screen()
+        with patch.object(self.d,"arena_history_open",side_effect=[False,False,True,True,True]):
+            self.assertTrue(self.replay(7,8,11,6,"history",6,15))
+        self.assertEqual(self.clicks.count((439,82)),1)
+        self.assertEqual(self.clicks.count((334,806)),1)
+
     def test_missed_result_checks_latest_attack_then_returns_without_replay(self):
         self.history_screen()
         self.assertTrue(self.replay(7,8,11,6,"history",6,15))

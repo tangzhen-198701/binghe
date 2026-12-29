@@ -149,19 +149,29 @@ class Workflow(unittest.TestCase):
         from gameplay import HEAL_POLL
         poll = self.ui.board.poll
         poll.alliance.invoke()
-        self.assertIn(HEAL_POLL, poll.selection()["items"])
+        self.assertEqual(poll.selection()["items"][-1], HEAL_POLL)
         poll.options[HEAL_POLL].invoke()
         self.assertNotIn(HEAL_POLL, app.App(self.win).board.poll.selection()["items"])
 
-    def test_nobility_poll_is_opt_in_and_independent_of_alliance(self):
+    def test_resident_work_independent_of_gifts_and_alliance(self):
+        from gameplay import WORK_POLL
+        poll = self.ui.board.poll
+        poll.alliance.invoke()
+        poll.options["居民献礼"].invoke()
+        self.assertIn(WORK_POLL, poll.selection()["items"])
+        poll.options[WORK_POLL].invoke()
+        self.assertNotIn(WORK_POLL, app.App(self.win).board.poll.selection()["items"])
+
+    def test_nobility_poll_defaults_on_and_remembers_opt_out_without_alliance(self):
         from gameplay import NOBILITY_POLL
         poll = self.ui.board.poll
-        self.assertNotIn(NOBILITY_POLL, poll.selection()["items"])
+        self.assertIn(NOBILITY_POLL, poll.selection()["items"])
         poll.alliance.invoke()
-        poll.options[NOBILITY_POLL].invoke()
         self.assertIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
         poll.options[NOBILITY_POLL].invoke()
         self.assertNotIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
+        poll.options[NOBILITY_POLL].invoke()
+        self.assertIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
 
     def test_mail_poll_defaults_off_and_persists_independently(self):
         from gameplay import MAIL_POLL

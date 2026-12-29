@@ -20,6 +20,7 @@ MIN_ESCORTS = {"传奇": 5, "史诗": 5, "精英": 4, "优良": 4, "普通": 3}
 BEACON_MISSIONS = ("特等采集", "招抚流民", "征伐流寇", "讨平山贼", "集结营寨")
 MIN_ARENA_LEAD = 200_000
 ALLIANCE_OPTIONS = ("自动同盟战争", "领取同盟礼物", "支援同盟互助", "捐助同盟科技")
+WORK_POLL = "居民工作分配"
 QUEUE_OPTIONS = ("空闲建造", "领兵续训", "空闲研究", "居民献礼")
 CAMPAIGN_POLL = "讨伐宝箱奖励领取"
 MARCH_POLL = "任务奖励领取"
@@ -28,6 +29,8 @@ RECRUIT_POLL = "免费招募"
 HEAL_POLL = "治疗伤兵"
 MAIL_POLL = "信函领取"
 NOBILITY_POLL = "爵位经验领取"
+POLL_FINISH_ORDER = (MAIL_POLL, CAMPAIGN_POLL, WORK_POLL, HEAL_POLL)
+INTERVAL_KEYS = {"resident_work": WORK_POLL, "healing": HEAL_POLL}
 RESEARCH_ORDER = ("角逐", "内政", "军事")
 BUILDING_ORDER = ("火炉", "步兵营", "弓兵营", "骑兵营", "研究所", "军医所", "猎人小屋", "煤矿",
                   "铁矿", "厨房", "伐木场", "使节馆舍", "都督府", "仓库", "医馆", "居民房")
@@ -70,6 +73,8 @@ class Gameplay:
     task_order: tuple[str, ...]
     repeat_task_plan: bool
     poll_interval_seconds: int
+    poll_task_intervals: tuple[tuple[str, int], ...]
+    poll_finish_order: tuple[str, ...]
     rally_recheck_hours: int
     research_order: tuple[str, ...]
     building_order: tuple[str, ...]
@@ -98,6 +103,7 @@ class Gameplay:
     report_alliance_map_entry: bool
     report_retry_missed_donation: bool
     alliance_tech_pages: int
+    alliance_top_chest: bool
     march_gift: bool
     march_loot_wait_seconds: int
     home_panel_return: bool
@@ -114,6 +120,7 @@ class Gameplay:
     forge_stone_reserve: int
     allow_equipment_forge: bool
     dismiss_promotions: bool
+    startup_prompts: bool
     return_from_mall: bool
     main_objectives: tuple[str, ...]
     campaign_deficit_limit: int
@@ -169,11 +176,21 @@ class Gameplay:
     menghuo: bool = False
     menghuo_poll: bool = True
     menghuo_bandit_limit: int = 3
+    allow_equipment_enhance: bool = True
+    hero_auto_scan: bool = True
+    hero_exchange_default: bool = True
     free_healing: bool = True
+    resource_healing: bool = True
     retry_free_healing_next_poll: bool = True
     scene_free: bool = True
+    healing_help_shortcut: bool = True
     mail_claim: bool = True
     nobility_claim: bool = True
+    resident_work: bool = True
+
+    def interval_text(self, label):
+        seconds = dict(self.poll_task_intervals)[label]
+        return f"{seconds//60} 分钟" if seconds % 60 == 0 else f"{seconds} 秒"
 
     def can_spend_ingots(self, balance, cost):
         """Require spending permission and an exact budget."""
@@ -204,6 +221,8 @@ class Gameplay:
         arena = "切磋至免费次数用完" if self.arena_use_all_free else "每轮最多切磋一场"
         queue = "等全队返回" if self.bandit_wait_all else "行军栏或伸缩栏核实空位"
         forge = f"锻造石至少留 {self.forge_stone_reserve}" if self.allow_equipment_forge else "跳过装备锻造"
+        if not self.allow_equipment_enhance:
+            forge = "跳过装备强化，" + forge
         promotions = "推广礼包只关窗" if self.dismiss_promotions else "不自动关闭推广"
         mall = "商城只点返回" if self.return_from_mall else "不自动退出商城"
         rewards = "切页前优先领奖" if self.claim_before_tab_switch else "按扫描顺序领奖"
@@ -218,7 +237,7 @@ class Gameplay:
             if "训练" in self.main_objectives:
                 troops += f"，任务前往时已有队列可加速，专用及通用各留 {self.training_speed_reserve_minutes} 分钟"
         home = "、".join(name for name, enabled in (
-            ("领取爱心下方礼物", self.home_gift), ("点击同盟互助", self.home_help)) if enabled)
+            ("领取爱心下方礼物", self.home_gift), ("点击同盟帮助或同盟互助", self.home_help)) if enabled)
         if self.march_gift:
             home = "、".join(filter(None, (home, "行军礼盒见数字即领战利品")))
         if home:
@@ -234,8 +253,12 @@ class Gameplay:
             f"流寇按任务原等级，{queue}，{'先确认上次进度' if self.bandit_confirm_progress else '每次独立核对队列和进度'}，含奏报的组合任务{plan}，最长运行 {self.report_hours} 小时，"
             f"单独奏报等待期间每 {self.reward_recheck_seconds} 秒查奖励\n"
             f"轮询任务每 {self.poll_interval_seconds//60} 分钟检查，等普通任务整轮结束，"
+            f"入场提示{'先领取、确定，再关窗' if self.startup_prompts else '不做通用处理'} · "
+            f"居民工作分配间隔 {self.interval_text(WORK_POLL)}，治疗伤兵间隔 {self.interval_text(HEAL_POLL)}，"
             f"爵位经验{'按勾选使用已有卡并按倒计时领免费礼盒' if self.nobility_claim else '已关闭'} · "
+            f"居民工作分配{'按头像红点检查并补空位' if self.resident_work else '已关闭'} · "
             f"自动集结开启后 {self.rally_recheck_hours} 小时内跳过 · "
+            f"同盟礼物左上宝箱{'按数字角标领一次' if self.alliance_top_chest else '已关闭'} · "
             f"同盟科技每轮最多普通捐助 {self.alliance_donation_limit} 次，"
             f"从下往上、同排从右往左查高亮科技，最多 {self.alliance_tech_pages} 屏，不用元宝 · "
             f"同盟商队库存赠礼上限 {self.alliance_gift_limit if self.alliance_cart_board else 0} 份，不补票、不换车 · "
@@ -302,9 +325,24 @@ def _parse(data):
     data["task_order"] = tuple(order)
     data.setdefault("repeat_task_plan", True)
     data.setdefault("poll_interval_seconds", 300)
+    intervals = data.get("poll_task_intervals", {})
+    if (not isinstance(intervals, dict) or intervals.keys() - INTERVAL_KEYS.keys()
+            or any(type(n) is not int or not 300 <= n <= 86400 for n in intervals.values())):
+        raise ValueError("poll_task_intervals 仅支持 resident_work、healing，间隔须为 300 到 86400 的整数秒")
+    data["poll_task_intervals"] = tuple((label, intervals.get(key, 3600)) for key, label in INTERVAL_KEYS.items())
+    finish = data.get("poll_finish_order", POLL_FINISH_ORDER)
+    # Keep the relative mail/campaign order of existing three-task configurations.
+    if isinstance(finish, (list, tuple)) and len(finish) == 3 and finish[-1] == HEAL_POLL:
+        finish = (*finish[:-1], WORK_POLL, HEAL_POLL)
+    if (not isinstance(finish, (list, tuple)) or len(finish) != len(POLL_FINISH_ORDER)
+            or not all(name in finish for name in POLL_FINISH_ORDER) or tuple(finish[-2:]) != (WORK_POLL, HEAL_POLL)):
+        raise ValueError("poll_finish_order 须先列信函领取和讨伐宝箱奖励领取，再按顺序列居民工作分配、治疗伤兵")
+    data["poll_finish_order"] = tuple(finish)
     data.setdefault("campaign_result_seconds", 120)
     data.setdefault("campaign_chapter_rewards", True)
     data.setdefault("hero_level_first", True)
+    data.setdefault("hero_auto_scan", True)
+    data.setdefault("hero_exchange_default", True)
     data.setdefault("guided_star_exchange", False)
     data.setdefault("guide_target_assist", True)
     data.setdefault("bandit_shortage_probe_ms", 800)
@@ -348,17 +386,21 @@ def _parse(data):
     data.setdefault("home_gift", True)
     data.setdefault("poll_claim_welcome", True)
     data.setdefault("home_help", True)
+    data.setdefault("healing_help_shortcut", True)
     data.setdefault("alliance_donation_limit", 20)
     data.setdefault("report_alliance_map_entry", True)
     data.setdefault("report_retry_missed_donation", True)
     if type(data.pop("alliance_donation_neighbors", True)) is not bool:
         raise ValueError("alliance_donation_neighbors 须为布尔值")
     data.setdefault("alliance_tech_pages", 8)
+    data.setdefault("alliance_top_chest", True)
     data.setdefault("free_healing", True)
+    data.setdefault("resource_healing", True)
     data.setdefault("retry_free_healing_next_poll", True)
     data.setdefault("scene_free", True)
     data.setdefault("mail_claim", True)
     data.setdefault("nobility_claim", True)
+    data.setdefault("resident_work", True)
     data.setdefault("march_gift", True)
     data.setdefault("march_loot_wait_seconds", 8)
     data.setdefault("home_panel_return", True)
@@ -386,8 +428,10 @@ def _parse(data):
     data.setdefault("reward_recheck_seconds", 300)
     data.setdefault("forge_stone_reserve", 0)
     data.setdefault("equipment_furnace_level", 15)
+    data.setdefault("allow_equipment_enhance", True)
     data.setdefault("allow_equipment_forge", True)
     data.setdefault("dismiss_promotions", True)
+    data.setdefault("startup_prompts", True)
     data.setdefault("return_from_mall", True)
     # Version 2 used a separate power gate and a lower threshold for navigation.
     if "caravan_min_lead" in data:
@@ -477,10 +521,10 @@ def _parse(data):
     ):
         if type(data[key]) is not int or not lower <= data[key] <= upper:
             raise ValueError(f"{key} 须为 {lower} 到 {upper} 的整数")
-    for key in ("bandit_keep_formation","bandit_power_without_odds",
-                "repeat_task_plan","remember_buildings","bandit_wait_all","allow_equipment_forge","dismiss_promotions",
-                "return_from_mall","build_refill","build_detail_speed","train_troops","train_idle_camps","training_refill","training_blank_recovery","home_gift","home_help","bandit_reinforce","poll_claim_welcome",
-                "report_alliance_map_entry","report_retry_missed_donation","home_panel_return","march_gift","mail_claim","nobility_claim","free_healing","retry_free_healing_next_poll","scene_free","dongzhuo","menghuo","menghuo_poll","campaign_chapter_rewards","hero_level_first","guided_star_exchange","guide_target_assist","report_campaign_chest",
+    for key in ("bandit_keep_formation","bandit_power_without_odds","alliance_top_chest","resident_work",
+                "repeat_task_plan","remember_buildings","bandit_wait_all","allow_equipment_enhance","allow_equipment_forge","dismiss_promotions","startup_prompts",
+                "return_from_mall","build_refill","build_detail_speed","train_troops","train_idle_camps","training_refill","training_blank_recovery","home_gift","home_help","healing_help_shortcut","bandit_reinforce","poll_claim_welcome",
+                "report_alliance_map_entry","report_retry_missed_donation","home_panel_return","march_gift","mail_claim","nobility_claim","free_healing","resource_healing","retry_free_healing_next_poll","scene_free","dongzhuo","menghuo","menghuo_poll","campaign_chapter_rewards","hero_level_first","hero_auto_scan","hero_exchange_default","guided_star_exchange","guide_target_assist","report_campaign_chest",
                 "campaign_next_chapter","campaign_start_unrated","campaign_retry_after_growth","bandit_confirm_progress","arena_use_all_free",
                 "alliance_cart_board","treasure_dispatch","treasure_prefer_list","treasure_auto_recommend","treasure_help",
                 "claim_before_tab_switch","beacon_quick_actions","beacon_contest_claim_today","beacon_continue_missions","beacon_queue_precheck","gather_queue_precheck","gather_defer_full","gather_continue_after_pending","gather_repeat_incomplete","daily_follow_tasks","skip_completed_recruit","daily_research","treasure_recheck_help"):

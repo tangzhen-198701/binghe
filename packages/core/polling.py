@@ -2,6 +2,7 @@
 from contextlib import closing
 from dataclasses import replace
 import sqlite3
+import time
 
 from academy import run_research
 from alliance_daily import run_alliance
@@ -9,12 +10,14 @@ from beacon import sample
 from city_build import dismiss, move, run_build
 from daily import Pause, daily_actions, daily_targets
 from frame_diagnostics import failure
-from gameplay import CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, building_order, current_rules, rule_session
+from gameplay import CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, WORK_POLL, building_order, current_rules, rule_session
 from home_actions import gift_result, on_entry
 from main_task import MainTask
 from healing import run_healing
 from mail_rewards import run_mail
 from poll_campaign import run_campaign
+from poll_clock import run_check, waiting
+from resident_work import run_resident_work
 from quest import ReportRetry, control, enter_world, match_icon, return_to_town, town_button, welcome
 from town_queue import _collapse, queue_map
 from troop_training import collect_and_train, training_page
@@ -86,7 +89,7 @@ def run_poll(d, config, database, restore):
         d.ensure_active()
         try:
             prepare()
-            if label in (RECRUIT_POLL, MARCH_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL):
+            if label in (RECRUIT_POLL, MARCH_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, WORK_POLL):
                 d.report("本轮目标 ·", label)
             action()
         except (ReportRetry, Pause) as error:
@@ -134,8 +137,6 @@ def run_poll(d, config, database, restore):
             from nobility import due, run_nobility
             if due(d):
                 visit(NOBILITY_POLL, city(lambda: run_nobility(d)))
-        if HEAL_POLL in items and policy.free_healing:
-            visit(HEAL_POLL, city(lambda: run_healing(d, task)))
         if "空闲建造" in items:
             visit("建造", city(lambda: run_build(task, d.browser, db, order, config["refill"])))
         if "领兵续训" in items and policy.train_troops:
@@ -155,8 +156,23 @@ def run_poll(d, config, database, restore):
             and config.get("menghuo_card_day") == d.day):
         from menghuo_poll import run_menghuo
         visit(MENGHUO_POLL, lambda: run_menghuo(d))
-    if MAIL_POLL in items and policy.mail_claim:
-        visit(MAIL_POLL, lambda: run_mail(d))
-    if CAMPAIGN_POLL in items:
-        visit(CAMPAIGN_POLL, lambda: run_campaign(d, database))
+    def timed_city(label, action):
+        interval = dict(policy.poll_task_intervals)[label]
+        reason = waiting(d.db, label, interval, time.time())
+        if reason:
+            d.report(reason)
+            return
+        visit(label, city(lambda: run_check(d, label, interval, action)))
+
+    for label in policy.poll_finish_order:
+        if label not in items:
+            continue
+        if label == MAIL_POLL and policy.mail_claim:
+            visit(label, lambda: run_mail(d))
+        elif label == CAMPAIGN_POLL:
+            visit(label, lambda: run_campaign(d, database))
+        elif label == WORK_POLL and policy.resident_work:
+            timed_city(label, lambda checked: run_resident_work(d, checked))
+        elif label == HEAL_POLL and policy.free_healing:
+            timed_city(label, lambda checked: run_healing(d, task, checked))
     d.report("轮询任务 · 本次检查结束")

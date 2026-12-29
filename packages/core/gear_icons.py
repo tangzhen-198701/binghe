@@ -81,6 +81,16 @@ def red_slots(image, bottom_y):
     return sorted(slots, key=lambda p: (p[1],p[0]))
 
 
+def empty_slots(image, bottom_y):
+    # Absence of a recognized item alone is not evidence of an empty slot.
+    y = bottom_y - 97
+    for x in (93, 189, 285, 381):
+        center = image[y-17:y+17, x-17:x+17]
+        if center.shape != (34, 34, 3) or cv2.inRange(center, (0,180,0), (145,255,175)).mean() <= 55:
+            return False
+    return True
+
+
 def worn_slots(image, bottom_y):
     """Four standard slots only. Include unmarked gear, exclude empty green pluses."""
     slots = [p for p in red_slots(image,bottom_y) if 60 <= bottom_y-p[1] <= 185]

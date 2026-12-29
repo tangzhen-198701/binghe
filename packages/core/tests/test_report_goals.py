@@ -450,6 +450,31 @@ class GoalNavigationTests(unittest.TestCase):
         self.assertEqual(self.actions.count((400,682)), 1)
         self.main.recover_map.assert_called_once_with(wait_queue=False)
 
+    def test_empty_level_order_skips_navigation(self):
+        self.main.policy = replace(self.main.policy,main_objectives=("武将",))
+        self.text = "将1名武将提升至70级0/1"
+        turn = SimpleNamespace(blocked=False,used=set(),plan=dict(version=1,level=[]))
+        with patch("hero_plan.active",return_value=turn):
+            self.assertFalse(self.follow())
+            self.tap.assert_not_called()
+            self.assertIn("升级顺序为空",str(self.log.call_args))
+
+    def test_stage_goal_requires_an_enabled_account_order(self):
+        self.main.policy = replace(self.main.policy,main_objectives=("升星",))
+        self.text = "培养1个武将至4星2阶0/1"
+        goal = parse_goal(self.text)
+        self.assertEqual((goal.level,goal.star_stage,goal.done,goal.total),(4,2,0,1))
+        for invalid in ("4星2阶1/1","4星0阶0/1","4星5阶0/1","5星1阶0/1","4星2阶0/2"):
+            self.assertIsNone(parse_goal("培养1个武将至"+invalid))
+        turn = SimpleNamespace(blocked=False,used=set(),plan=dict(version=1,star=[]))
+        with patch("hero_plan.active",return_value=turn),patch("hero_walk.cultivate") as cultivate:
+            self.assertFalse(self.follow())
+            self.assertIn("升星顺序为空",str(self.log.call_args))
+            turn.plan["star"] = ["d"]
+            self.assertTrue(self.follow())
+            cultivate.assert_called_once_with(self.main,self.daily.return_value,"star",4,stage=2)
+            self.assertFalse(self.follow())
+
     def test_daily_hero_and_guided_star(self):
         self.title = "日常任务"
         self.main.policy = replace(self.main.policy, main_objectives=("武将","升星"))
@@ -460,10 +485,24 @@ class GoalNavigationTests(unittest.TestCase):
         self.text = "培养3个武将至4星2/3"
         with patch("guided_star.promote") as promote:
             self.assertTrue(self.follow())
-            promote.assert_called_once_with(self.main,self.daily.return_value,4)
+            promote.assert_called_once_with(self.main,self.daily.return_value,4,stage=0)
             self.assertFalse(self.follow())
         self.assertIsNone(parse_goal("培养3个武将至4星2/4"))
         self.assertIsNone(parse_goal("培养3个武将至6星2/3"))
+
+    def test_account_equipment_goals_use_separate_visits(self):
+        turn = SimpleNamespace(blocked=False, used=set(), plan=dict(version=2, enhance=[], forge=["b"]))
+        with patch("hero_plan.active", return_value=turn):
+            self.text = "进行装备强化1次0/1"
+            self.assertFalse(self.follow())
+            turn.plan["enhance"] = ["a"]
+            self.assertTrue(self.follow())
+            self.assertFalse(self.follow())
+            self.text = "装备锻造1次0/1"
+            self.assertTrue(self.follow())
+            self.assertFalse(self.follow())
+            self.assertEqual(self.improve.call_count, 2)
+            self.assertEqual(self.main.tried, {"装备强化","装备锻造"})
 
     def test_hero_and_equipment_visible_after_pinned_build(self):
         self.main.attempted = True

@@ -75,15 +75,79 @@ def running_detail(reader, im, target):
                 return identity, arrow
 
 
-def running_speed_button(reader, im, target):
-    """Direct construction detail with a bottom yellow button partly covered by a hand."""
+def _split_progress_label(im, start=460, threshold=.75):
+    # The dark green strokes of 升级中 stay the same colour across the
+    # moving boundary between bright green fill and the dark empty track.
+    def strokes(pixels):
+        return cv2.inRange(pixels, (30,100,30), (126,211,126))
+
+    glyph = strokes(reference("build_progress"))
+    region = strokes(im[start:start+60,20:145])
+    point = match_icon(region,glyph,threshold,(1,))
+    if not point:
+        return
+    x,y = point
+    left,top = x-glyph.shape[1]//2,y-glyph.shape[0]//2
+    # Do not accept just 升级 on a different control.
+    last = region[top:top+glyph.shape[0],left+35:left+glyph.shape[1]]
+    if match_icon(last,glyph[:,35:],.58,(1,)):
+        return x+20,y+start
+
+
+def furnace_seconds(reader, im, target):
+    """The extra attribute rows put the furnace clock below the usual bar."""
+    if not matches("火炉",target) or im.shape[:2] != (846,476):
+        return
+    point = _split_progress_label(im,535,.71)
+    # As the fill moves through 升级中, Lanczos ringing can break the stroke mask.
+    # Re-sample the same HD capture, without changing the glyph threshold.
+    source = getattr(im,"source_pixels",None)
+    if not point and source is not None and source.shape[1] > 476:
+        area = cv2.resize(source,(476,846),interpolation=cv2.INTER_AREA)
+        point = _split_progress_label(area,535,.71)
+    if not point or abs(point[0]-62)>5 or abs(point[1]-569)>5:
+        return
+    identity = _identity(reader,im,(150,342,180,35))
+    goal = re.search(r"(\d+)级",target)
+    if not identity or identity[0] != "火炉" or not goal or identity[1] >= int(goal[1]):
+        return
+    if not all(reader.read(im,(155,390,165,32),s) == "属性提升" for s in (3,4)):
+        return
+    # Never use the six-digit fallback here: the hours can exceed 99.
+    readings = []
+    for scale in (2,3,4,5):
+        raw = reader.read(im,(300,point[1]-16,108,35),scale)
+        timer = re.fullmatch(r"(\d{1,3})[:.·]([0-5]\d)[:.·]([0-5]\d)",raw)
+        if timer:
+            h,m,s = map(int,timer.groups())
+            readings.append(h*3600+m*60+s)
+    if len(readings)>=2 and len(set(readings)) == 1 and readings[0]:
+        return readings[0]
+
+
+def running_state(reader, im, target):
+    """Verify the named building, level, active progress bar and its countdown."""
     if im.shape[:2] != (846,476) or not target:
         return
     progress_point = building_icon(im, "progress")
     native = getattr(im,"source_pixels",None)
     if not progress_point and native is not None and native.shape[1] < 476:
         progress_point = building_icon(cv2.resize(native,(476,846)), "progress")
+    if not progress_point:
+        # A bright green progress bar can wash out the dark 升级中 glyph.
+        # Only accept the weaker local match with two agreeing text reads.
+        match = match_icon(im[460:520,20:145], reference("build_progress"), .81, (1,))
+        if match:
+            x, y = match[0]+20, match[1]+460
+            green = cv2.inRange(im[y-6:y+7,x+35:x+62], (65,184,65), (159,255,159))
+            if (green.mean() > 210 and all(reader.read(im,(x-22,y-11,51,25),s) == "升级中"
+                                           for s in (3,5))):
+                progress_point = x,y
+    if not progress_point:
+        progress_point = _split_progress_label(im)
     if not progress_point or not (40 <= progress_point[0] <= 125 and 460 <= progress_point[1] <= 535):
+        if furnace_seconds(reader,im,target):
+            return True
         return
     identity = _identity(reader, im, (150,342,180,35)) or _identity(reader, im, (135,335,206,48))
     goal = re.search(r"(\d+)级", target)
@@ -96,7 +160,36 @@ def running_speed_button(reader, im, target):
         timer = re.fullmatch(r"(\d{1,2})[:.]([0-5]\d)[:.]?([0-5]\d)",raw)
         if timer and any(int(value) for value in timer.groups()):
             readings.append(timer.groups())
-    if len(readings) < 2 or len(set(readings)) != 1:
+    if len(set(readings)) > 1:
+        return
+    if len(readings) >= 2:
+        return True
+    # White digits over a nearly full green bar can merge with the colons.
+    from daily import text_pixels
+    from main_task import clock_digits
+    digits = clock_digits(reader, text_pixels(im,(300,y-16,108,35)))
+    return bool(digits and int(digits) and (not readings or "".join(readings[0]) == digits))
+
+
+def running_free_button(reader, im, target):
+    """A portrait overlaps the top edge of the green free completion button."""
+    green = cv2.inRange(cv2.cvtColor(im[744:811,140:335],cv2.COLOR_BGR2HSV),
+                        (35,125,140),(85,255,255))
+    for x,y,w,h,area in cv2.connectedComponentsWithStats(green)[2][1:].tolist():
+        if not (160 <= w <= 180 and 48 <= h <= 62 and area > w*h*.75
+                and abs(x+w//2-98) <= 4 and abs(y+h//2-32) <= 5):
+            continue
+        box = (151,748,174,58)
+        if not all(reader.read(im,box,s) in ("免费","免費") for s in (3,4)):
+            return
+        labels = [t for t,u,v in reader.labels(im) if 151 <= u < 325 and 748 <= v < 806]
+        if labels in (["免费"],["免費"]) and running_state(reader,im,target):
+            return (238,777)
+
+
+def running_speed_button(reader, im, target):
+    """Direct construction detail with a bottom yellow button partly covered by a hand."""
+    if not running_state(reader,im,target):
         return
     # The hand covers the caption, but both edges of this fixed button remain yellow.
     band = cv2.cvtColor(im[758:830,120:356],cv2.COLOR_BGR2HSV)
@@ -105,18 +198,68 @@ def running_speed_button(reader, im, target):
         if (190 <= w <= 225 and 45 <= h <= 65 and abs(x+w/2-118) <= 8
                 and area >= .63*w*h):
             return (238,int(758+top+h//2))
+    # A pointing hand and its halo split the same yellow control into islands.
+    # Verify the speed glyph, both end caps and the combined yellow area.
+    speed = building_icon(im, "speed")
+    if speed and abs(speed[0]-238) <= 6 and 783 <= speed[1] <= 801:
+        strip = yellow[speed[1]-758-19:speed[1]-758+20,12:224]
+        if strip.mean() > 150 and min(strip[:,:36].mean(), strip[:,-36:].mean()) > 200:
+            return speed
+
+
+def guided_progress_arrow(im):
+    """Only use a partly hidden control when the guide and blue left edge agree."""
+    from task_guides import near_target
+    edge = reference("build_up")[:,:30]
+    hit = match_icon(im[230:535,345:400],edge,.85,(1,))
+    if hit:
+        # Convert the blue edge center to the white arrow's usual anchor.
+        point = (345+hit[0]+36,230+hit[1]-3)
+        if 404 <= point[0] <= 418 and near_target(im,point,26):
+            return point
+
+
+def furnace_detail(reader, im):
+    """The furnace has a current-effect card instead of a production clock."""
+    if not isinstance(im,np.ndarray) or im.shape[:2] != (846,476):
+        return
+    # The guide's halo alternately hides both edges. Anchor the button to
+    # the full cyan track so that successive frames yield the same point.
+    band = cv2.inRange(im[260:535,20:329],(145,115,0),(255,255,150))
+    rows = np.flatnonzero((band > 0).mean(axis=1) > .98)
+    if not 4 <= rows.size <= 13 or rows[-1]-rows[0]+1 != rows.size:
+        return
+    x,y = 411,260+int(rows[rows.size//2])-18
+    if not _blue(im[y-9:y+11,x-42:x-22]):
+        return
+    from task_guides import near_target
+    arrow = building_icon(im,"arrow")
+    if not (arrow and abs(arrow[0]-x) <= 6 and abs(arrow[1]-y) <= 8):
+        if not near_target(im,(x,y),26):
+            return
+    identity = _identity(reader,im,(8,y-18,219,30))
+    if not identity or identity[0] != "火炉":
+        return
+    if any(reader.read(im,(150,y+27,176,34),s) == "当前效果" for s in (3,4,5)):
+        return Progress(identity,band.shape[1],True,(x,y))
 
 
 def progress(reader, im, target):
     # Anchor on the white glyph shared by the grey and blue variants.
     if im.shape[:2] != (846,476):
         return
+    if matches("火炉",target) and (step := furnace_detail(reader,im)):
+        return step
     mask = lambda a: cv2.inRange(a,(204,204,204),(255,255,255))
     glyph = mask(reference("build_up")[:32,32:70])
     point = match_icon(mask(im[40:550,350:470]),glyph,.74,(1,.94,1.06))
     clock = building_icon(im,"building")
+    guided = False
     if point:
         x,y = point[0]+350, point[1]+40
+    elif hidden := guided_progress_arrow(im):
+        x,y = hidden
+        guided = True
     elif clock and 80 <= clock[0] <= 154:
         # The guide can cover the right half of the arrow on a full bar.
         x,y = 411,clock[1]-47
@@ -130,7 +273,8 @@ def progress(reader, im, target):
             "耗时" in reader.read(im,(80,y+29,90,31),s) and
             "产出" in reader.read(im,(309,y+29,90,31),s) for s in (3,4)):
         return
-    identity = _identity(reader,im,(8,y-18,219,30)) or _identity(reader,im,(10,y-20,166,32))
+    identity = (_identity(reader,im,(8,y-18,219,30)) or _identity(reader,im,(10,y-20,166,32))
+                or _identity(reader,im,(0,y-22,176,38)))
     if not identity or not matches(identity[0],target):
         return
     # Cyan fill starts at the left edge of the dark track below the name.
@@ -144,6 +288,14 @@ def progress(reader, im, target):
     n = int(filled.sum())
     if filled[n:].sum() > 4:
         return
+    if guided:
+        # A hand on an arbitrary blue button must never authorize furniture
+        # upgrades. Require the complete bar and the next-level lock below.
+        if n < len(filled)-5 or _blue(im[y+287:y+317,145:182]):
+            return
+        if not any(re.fullmatch(rf"需要建筑等级达到[:：]?{identity[1]+1}级",
+                                reader.read(im,(130,y+248,220,37),s)) for s in (3,4)):
+            return
     ready = _blue(im[y-9:y+11,x-42:x-22]) and (
         _blue(im[y-9:y+11,x+22:x+42]) or
         (not _blue(im[y+287:y+317,145:182]) and any(
@@ -408,6 +560,10 @@ def upgrade(task, name, target):
 def submit_offer(task,offer,target,already_filled):
     from home_actions import construction_hand, request_construction_help
     reader,db = task.reader,task.build_db
+    if offer.identity[0] == "火炉" and offer.missing:
+        release_pending(db,offer.identity)
+        task.log("建造 · 火炉资源不足，跳过升级，不补齐")
+        return
     tabs = sum(k != "building" for k in offer.requirements)
 
     def outcome(im):
@@ -434,7 +590,7 @@ def submit_offer(task,offer,target,already_filled):
                 request_construction_help(task,cross)
             task.log("建造 · 已返回城内，等待核对任务进度")
             return
-        if state == "busy" or not task.policy.build_refill or filled:
+        if state == "busy" or not task.policy.build_refill or filled or offer.identity[0] == "火炉":
             release_pending(db,offer.identity)
             task.log("建造 · 队列忙，本轮跳过" if state=="busy" else "建造 · 资源不足，不再补齐")
             if cross:

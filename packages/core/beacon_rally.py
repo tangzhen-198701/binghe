@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 
 from sampling import verify_once
+import frame_diagnostics
 from beacon import (board_stamina, enter_board, leave_board, locate, on_map,
                     reward_continue, wait_for)
 from main_task import building_icon
@@ -20,8 +21,12 @@ def _point(lines, pattern, low=0, high=846):
     return hits[0] if len(hits) == 1 else None
 
 
-def _stable(d, read):
+def _stable(d, read, *, wait_for_load=False):
     value = read(d.last)
+    if wait_for_load and not value:
+        # A map transition can still be in progress. A changed second
+        # reading must never cause another attempt at the same action.
+        value = read(d.frame(.55))
     if value and verify_once(d.frame, read, value, .4, previous=d.last):
         return value
 
@@ -43,12 +48,37 @@ def _button(im, p):
     return tile.size and (np.ptp(tile.astype("int16"), axis=2) > 80).mean() > .32
 
 
+def _camp_card(reader, im, lines):
+    # On the compact card, full-screen OCR drops 营 and joins the red
+    # button border to its label. Use these lines only to find a candidate.
+    title = _point(lines, "烽火[营苣]?寨", 80, 115)
+    button = _point(lines, "一?集结攻击", 280, 305)
+    if not (title and button and 175 <= title[0] <= 270 and 195 <= button[0] <= 275):
+        return
+    red = cv2.inRange(im[280:325,160:320],(0,0,130),(120,130,255))
+    wheat = reference("raid9")[305:323,218:238]
+    if (cv2.countNonZero(red) < 4000 or
+            not match_icon(im[299:327,210:247],wheat,.75,(.8,.9,1,1.1))):
+        return
+    if (reader.read(im,(179,80,95,35),3) != "烽火营寨"
+            or reader.read(im,(180,80,94,35),4) != "烽火营寨"
+            or any(reader.read(im,(166,278,148,29),s) != "集结攻击" for s in (3,4))):
+        return
+    # Only open the rally dialog. The formation still has its own cost,
+    # stamina reserve and dispatch checks.
+    amount = reader.read(im,(242,302,30,24),3)
+    if re.fullmatch(r"[1-9]\d?",amount) and reader.read(im,(242,302,30,24),5) == amount:
+        return 240,294
+
+
 def _opening(reader, im, attack):
     lines = reader.labels(im)
     if attack:
-        if not on_map(im) or not _point(lines, CAMP, 35, 370):
+        if not on_map(im):
             return
-        action = _point(lines, "集结攻击", 145, 640)
+        action = _point(lines, "集结攻击", 145, 640) if _point(lines, CAMP, 35, 370) else None
+        if not action:
+            action = _camp_card(reader, im, lines)
     else:
         # The title and the submit button can both read 发起集结.
         if not _point(lines, r".*(?:3分钟|00:03:00).*", 150, 600):
@@ -63,6 +93,11 @@ def formation(reader, im, target=CAMP, *, retry_title=False):
     if not _back(im):
         return
     title = reader.read(im, (108, 73, 260, 46), 4)
+    if target == CAMP and title == "烽火寨":
+        # The wide crop can drop 营. Never infer the missing character.
+        if not all(reader.read(im,(177,76,127,38),s) == "烽火营寨" for s in (4,5)):
+            return
+        title = "烽火营寨"
     if retry_title and not re.fullmatch(target,title):
         title = reader.read(im, (108,73,260,46), 3)
     capacity = reader.read(im, (5, 708, 240, 37), 4)
@@ -75,6 +110,12 @@ def formation(reader, im, target=CAMP, *, retry_title=False):
         return
     action = reader.read(im, (165, 805, 145, 32), 4)
     token = re.fullmatch(r"出征[、·]?([1-9]\d{0,2})?", action)
+    if (not token and target == CAMP and title == "烽火营寨"
+            and not re.search(PAID+r"|\d|出征|消耗|花费",action)):
+        # Include the descenders but exclude the march timer above the button.
+        reads = [reader.read(im,(165,806,145,35),s) for s in (3,4)]
+        if reads[0] == reads[1]:
+            token = re.fullmatch(r"出征[、·]?([1-9]\d{0,2})",reads[0])
     if token:
         # A number is a stamina cost only in the presence of the wheat icon.
         wheat = reference("raid9")[305:323, 218:238]
@@ -95,22 +136,29 @@ def _shortage(reader, im):
 def dispatch(d, key, budget, reserve):
     """Return entry, cost and whether the game explicitly declined the march."""
     for attack in (True, False):
-        point = _stable(d, lambda im: _opening(d.reader, im, attack))
+        point = _stable(d, lambda im: _opening(d.reader, im, attack), wait_for_load=True)
         if not point:
-            d.report("集结营寨 · 未核实", "集结攻击" if attack else "默认时间与发起集结")
+            frame_diagnostics.failure(d.report, "集结营寨", d.last,
+                                      "未核实集结攻击" if attack else "未核实默认时间与发起集结")
             if not attack and (close := _stable(d, _cross)):
                 d.tap(*close, 1)
             return None, None, False
         d.tap(*point, 2)
-    if close := _stable(d, lambda im: queue_offer_close(d.reader, im)):
-        d.report("集结营寨 · 配兵前出征队列已满，无法出征，关闭扩充提示")
-        d.tap(*close, 1)
-        return None, None, False
+        # The game can reject either 集结攻击 or 发起集结 before formation.
+        close = queue_offer_close(d.reader, d.last)
+        if close:
+            if verify_once(d.frame, lambda im: queue_offer_close(d.reader, im), close, .4, previous=d.last):
+                d.report("集结营寨 · 配兵前出征队列已满，无法出征，关闭扩充提示")
+                d.tap(*close, 1)
+            else:
+                frame_diagnostics.failure(d.report, "集结营寨", d.last, "出征队列提示不稳定，不点击")
+            return None, None, False
     # The faction bonus briefly covers the target name.
     wait_for(d, lambda im: formation(d.reader, im), attempts=5)
     selection = _stable(d, lambda im: formation(d.reader, im))
     if not selection:
-        d.report("集结营寨 · 未核实营寨目标、默认兵力或出征按钮")
+        frame_diagnostics.failure(d.report,"集结营寨",d.last,"未核实营寨目标、默认兵力或出征按钮",
+                                  boxes=((108,73,260,46),(5,708,240,37),(165,805,145,32)))
         return None, None, False
     cost = selection[2]
     if (cost is None and reserve) or (cost and budget >= cost and budget-cost < reserve):

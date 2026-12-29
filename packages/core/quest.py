@@ -615,10 +615,16 @@ def tap_clear_snow(image, tap, x, y):
         if sheet and not portrait and drawer_handle(image):
             # An expanded march list can cover both the original snow and
             # magnifier. Stay between that list and the centered target.
+            lens = search_icon(image)
             for cy in (335,320,290):
                 snow = image[cy-14:cy+15,174:203]
-                if (snow.std(axis=(0,1)).max() < 7 and
-                        np.max(np.abs(snow.mean(axis=(0,1)) - (250,216,206))) < 12):
+                if snow.std(axis=(0,1)).max() >= 7:
+                    continue
+                colour = snow.mean(axis=(0,1))
+                # Require a visible magnifier for the two twilight tints.
+                if (np.max(np.abs(colour - (250,216,206))) < 12 or
+                        (lens and any(np.max(np.abs(colour - tint)) < 10
+                                      for tint in ((246,182,171),(201,134,137))))):
                     tap(188,cy,1.5)
                     return
         if bandit or (sheet and not portrait and drawer_handle(image) and search_icon(image)):
@@ -812,7 +818,7 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
     def record_rows(image, title, *, completed_only=False, other=None, screen=1, anchors=None):
         from report_goals import parse_goal, scan_label, scan_note, unmatched_scan_reason, visible_progress
         from visual_controls import green_tick
-        from main_task import objective, task_source
+        from main_task import objective, task_source, visit_key, equipment_skip, cultivation_skip
         from daily import daily_visits
 
         def observe(text, y):
@@ -823,7 +829,7 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
             goal = parse_goal(text)
             source = task_source(title,y)
             kind = goal.kind if goal else objective(text) if source == "主线任务" else None
-            visit = goal.camp if goal and kind == "训练" else kind
+            visit = visit_key(goal) if goal else kind
             status = cv2.cvtColor(image[y-22:y+25,363:439], cv2.COLOR_BGR2HSV)
             if y > 690:
                 reason = "本屏未显示完整，等待下屏核对"
@@ -855,8 +861,10 @@ def read_task(phone, reader, frame, tap, stop, log, navigate=True, main=None, el
                 reason = "未执行，训兵开关关闭或缺少兵营记录库"
             elif kind == "同盟捐助" and not main.policy.alliance_donation_limit:
                 reason = "未执行，捐助上限为零"
-            elif kind == "武器" and not main.preferences.allow_equipment_fodder:
-                reason = "未执行，培养偏好已禁用装备材料"
+            elif kind == "武器" and goal and (skip := equipment_skip(main, goal)):
+                reason = "未执行，" + skip
+            elif kind in ("武将","升星") and goal and (skip := cultivation_skip(goal)):
+                reason = "未执行，" + skip
             elif kind == "采集" and goal.resource in main.gather_pending:
                 reason = "已尝试，派遣结果待核实，不重复派遣该资源"
             elif kind == "采集" and goal.resource in main.gather_tried:
@@ -1856,8 +1864,13 @@ def hunt(task, phone, rules, stop, log, frame, hit, tap, require, reader, locate
                     quest = select_task(lower)
                     log(f"流寇 · 本轮跳过{goal}级，改查奏报中的{quest.level}级任务，重新核实体力和胜算")
                     continue
-            require(hit(im,31,195,809,86,22,7) and dispatch_cost_confirmed(reader, im),
-                    "未确认出征消耗为 10，停止出征")
+            button_ok = hit(im,31,195,809,86,22,7)
+            if not button_ok or not dispatch_cost_confirmed(reader, im):
+                from frame_diagnostics import failure
+                reason = "未核实出征按钮" if not button_ok else "未核实体力费用为 10"
+                failure(log, "流寇", im, reason + "，未提交出征", boxes=[(165,805,145,32)])
+                require(False, "未确认出征消耗为 10，停止出征")
+                return
             if reason := rules.reason(task,energy,10):
                 log(f"流寇 · {reason}，本次未提交出征")
                 return

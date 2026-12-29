@@ -80,6 +80,21 @@ class ExtraTasks(unittest.TestCase):
             self.assertEqual(d.taps,[])
             self.assertIn(status if status != "未知" else "未核实可报名",str(d.log.call_args_list))
 
+    def test_alliance_refresh_screen_is_not_a_signup_or_claim(self):
+        import alliance_board
+        im = road()
+        im[724:751,330:408] = 240
+        lines = [("同盟商队",375,738),("同盟商队",238,23),("后刷新商队",138,620)]
+        for second in (lines,lines[:2],lines+[("购买",180,210)]):
+            d = self.replay(im,im.copy())
+            d.frame()
+            d.reader.labels.return_value = second
+            with patch.object(alliance_board,"choose_wagon") as choose:
+                alliance_board.board(d,lines)
+                choose.assert_not_called()
+            self.assertEqual(d.taps,[])
+            self.assertIn("暂无报名" if second == lines else "变化",str(d.log.call_args_list))
+
     def test_alliance_tab_tolerates_only_small_ocr_drift(self):
         for dx in (3,4):
             d = self.replay(road())
@@ -88,6 +103,26 @@ class ExtraTasks(unittest.TestCase):
             d.reader.labels.side_effect = [labels,[("同盟商队",373+dx,737)]] + [labels]*4
             alliance_carts(d)
             self.assertEqual(d.taps,[(373,737)] if dx == 3 else [])
+
+    def test_waiting_for_cart_leader_prevents_signup_even_with_pluses(self):
+        im = road()
+        im[724:751,330:408] = 240
+        lines = [("同盟商队",375,738),("等待盟主或四阶分配队长",374,68),("暫未配首",238,116)]
+        for changed in (False,True):
+            last = im.copy()
+            d = self.replay(im,im,im,im,im,last)
+            d.frame()
+            d.reader.labels.return_value = lines
+            def read(frame,box,scale):
+                if box[0] == 190 and not (changed and frame is last):
+                    return "乺禾配0" if scale == 3 else "暂未配置"
+                return ""
+            d.reader.read.side_effect = read
+            with patch("alliance_board.board") as board:
+                alliance_carts(d)
+                board.assert_not_called()
+            self.assertEqual(d.taps,[(375,738)])
+            self.assertIn("变化" if changed else "等待盟主",str(d.log.call_args_list))
 
     def test_unassigned_alliance_cart_is_not_a_failed_claim(self):
         d = self.replay(road())
@@ -109,6 +144,22 @@ class ExtraTasks(unittest.TestCase):
             alliance_carts(d)
             self.assertEqual(d.taps,expected)
         self.assertTrue(d.has_pending("同盟商队领取"))
+
+    def test_gift_inventory_only_magnifies_blank_reads(self):
+        from alliance_board import single_gift
+        from unittest.mock import Mock
+        gift = np.zeros_like(road())
+        gift[445:459,403:406] = 255
+        gift[445:449,401:404] = 255
+        reader = Mock()
+        for reads,valid in [
+                (["","","","41","41"],True),
+                (["","","","41","4"],False),
+                (["","","","0","0"],False),
+                (["","0",""],False),
+                (["41","4",""],False)]:
+            reader.read.side_effect = reads
+            self.assertEqual(single_gift(reader,gift,[],655),valid)
 
     def test_alliance_cargo_scroll_gift_and_manual_followup(self):
         from alliance_board import board, dialog, KIND

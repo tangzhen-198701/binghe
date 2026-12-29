@@ -17,6 +17,7 @@ from town_queue import is_drawer_open, queue_map
 class _HomeSchedule:
     next_due: float = 0
     pending: set[str] = field(default_factory=set)
+    help_points: list[tuple[int, int]] = field(default_factory=list)
 
 
 _session = ContextVar("home_session", default=None)
@@ -101,6 +102,35 @@ def help_point(im):
         return hand
 
 
+HELP_LABELS = ("同盟帮助", "同盟互助")
+MEDICAL_HELP = "医疗求助"
+
+
+def _hospital_help(im, reader):
+    # The blue strip above the timer has a non-interactive 同盟帮助 heading.
+    # Only the blue action to the right of the yellow instant finish is safe.
+    b, g, r = np.median(im[792:830, 321:438], axis=(0, 1))
+    if not (b > 155 and b > g > r + 45):
+        return
+    from healing import healing_back
+    if healing_back(im) and reader.read(im, (315, 789, 128, 45), 4) in HELP_LABELS:
+        return MEDICAL_HELP, (378, 811)
+
+
+def _medical_shortcut(im, reader):
+    # Only the town's green medicine pot above mail, not arbitrary 请求帮助 text.
+    area = im[602:652, 416:471]
+    hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
+    if (cv2.countNonZero(cv2.inRange(hsv, (35,85,80), (85,255,255))) < 120
+            or cv2.countNonZero(cv2.inRange(hsv, (4,105,100), (26,255,255))) < 160):
+        return
+    from beacon import locate
+    mail = locate(im, "mail_entry", (385, 655, 476, 755), .78)
+    if (mail and abs(mail[0]-443) <= 10 and 678 <= mail[1] <= 709
+            and _map(im) == "城内" and reader.read(im, (410, 640, 66, 25), 4) == "请求帮助"):
+        return MEDICAL_HELP, (443, 630)
+
+
 def scene_button(im, reader):
     """Only read lit button interiors, never queue headings or chat text."""
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
@@ -113,8 +143,13 @@ def scene_button(im, reader):
             continue
         text = reader.read(im, (x, y, w, h), 3)
         point = x+w//2, y+h//2
-        if text == "同盟互助" and current_rules().home_help:
-            return "互助按钮", point
+        if text in HELP_LABELS and current_rules().home_help:
+            from healing import healing_back
+            if healing_back(im):
+                if 345 <= point[0] <= 415 and 792 <= point[1] <= 829:
+                    return MEDICAL_HELP, point
+                continue
+            return text, point
         if not current_rules().scene_free or text not in ("免费", "免費", ""):
             continue
         green = cv2.inRange(hsv[y:y+h,x:x+w], (35,125,140), (85,255,255))
@@ -154,12 +189,33 @@ def request_construction_help(task, point):
     task.click(point, 1)
 
 
+def _near_help(points, point):
+    return any(abs(x-point[0]) <= 12 and abs(y-point[1]) <= 12 for x,y in points)
+
+
+def claim_research_help(point):
+    """Share the same one-click guard with the academy's template-based fallback."""
+    state = _session.get()
+    if state is not None:
+        if _near_help(state.help_points, point):
+            return False
+        state.help_points.append(point)
+    return True
+
+
 class MutualHelp:
     def __init__(self):
         session = _session.get()
         self.pending = session.pending if session else set()
+        self.help_points = session.help_points if session else []
 
     def target(self, im, reader):
+        policy = current_rules()
+        if policy.home_help:
+            if found := _hospital_help(im, reader):
+                return found
+            if policy.healing_help_shortcut and (found := _medical_shortcut(im, reader)):
+                return found
         if found := scene_button(im, reader):
             return found
         if not current_rules().home_help:
@@ -178,12 +234,13 @@ class MutualHelp:
         if not found or found[0] != "免费":
             self.pending.discard("免费")
         if not found:
-            if self.pending.intersection(("互助按钮", "help", "建筑握手")):
-                if _map(im):
-                    self.pending.difference_update(("互助按钮", "help", "建筑握手"))
+            keys = (MEDICAL_HELP, "help", "建筑握手")
+            if (self.help_points or self.pending.intersection(keys)) and _map(im):
+                self.pending.difference_update(keys)
+                self.help_points.clear()
             return im
         key, point = found
-        if key in self.pending:
+        if key in self.pending or (key in HELP_LABELS and _near_help(self.help_points, point)):
             return im
         if stop.wait(.25):
             raise InterruptedError
@@ -192,15 +249,29 @@ class MutualHelp:
             return fresh
         if stop.is_set():
             raise InterruptedError
-        self.pending.add(key)
+        if key in HELP_LABELS:
+            self.help_points.append(point)
+        else:
+            self.pending.add(key)
         if key == "免费":
             log("免费 · 已核实独立绿色免费按钮，点击一次")
+        elif key == MEDICAL_HELP:
+            log("治疗伤兵 · 点击一次同盟帮助，向盟友请求医疗帮助")
         else:
             log("同盟互助 · 点击一次" + ("绿色握手" if key == "help" else key))
         click(*point)
         if stop.wait(.8):
             raise InterruptedError
-        return capture()
+        after = capture()
+        if key == MEDICAL_HELP:
+            notice = reader.read(after, (30, 130, 416, 140), 3)
+            if "提供医疗帮助" in notice or "发送了帮助请求" in notice:
+                log("治疗伤兵 · 已核实收到医疗帮助或请求发送提示")
+            elif reader.read(after, (315, 789, 128, 45), 4) == "加速":
+                log("治疗伤兵 · 已核实同盟帮助切换为加速，不点加速")
+            else:
+                log("治疗伤兵 · 医疗求助已点击，反馈未确认，不重复点击")
+        return after
 
 
 def _numbered_badge(badge):

@@ -57,7 +57,7 @@ class ReportView:
                 except PageLoading as exc:
                     if attempt == 4:
                         raise
-                    self.log(str(exc))
+                    self.log(f"重新读取画面 {exc}")
                     if self.stop.wait(2):
                         raise InterruptedError
         else:

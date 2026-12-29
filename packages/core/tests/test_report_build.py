@@ -166,6 +166,182 @@ class ReportBuild(unittest.TestCase):
             "铁矿等级20" if box == (135,335,206,48) else "10:1466")
         self.assertIsNone(flow.running_speed_button(self.reader,im,target))
 
+    def test_free_construction_detail_requires_exact_label_and_two_frames(self):
+        from quest import reference
+        im = self.city.copy()
+        sample = reference("build_progress")
+        im[484:484+sample.shape[0],36:36+sample.shape[1]] = sample
+        im[749:801,152:324] = (10,180,40)
+        target = "伐木场等级达到22级"
+        self.reader.read.side_effect = lambda im,box,s: (
+            "免费" if box[2]==174 else "00:03:10" if box[2]==108 else "伐木场等级21")
+        self.reader.labels.side_effect = None
+        self.reader.labels.return_value = [("免费",238,775),("2天02:27:56",238,820)]
+        self.assertIsNone(flow.running_free_button(self.reader,im,"铁矿等级达到22级"))
+        self.assertEqual(flow.running_free_button(self.reader,im,target),(238,777))
+        tap = Mock()
+        task = MainTask(self.reader,lambda:im,tap,self.stop,Mock(),3100,Mock())
+        task.build_target = target
+        task.build()
+        tap.assert_called_once_with(238,777,2)
+        self.reader.labels.return_value.append(("元宝",300,775))
+        self.assertIsNone(flow.running_free_button(self.reader,im,target))
+
+    def test_progress_label_straddling_fill_requires_full_glyphs_and_clock(self):
+        from quest import reference
+        im = np.zeros_like(self.city)
+        bar = reference("build_progress").copy()
+        tail = bar[:,36:]
+        tail[tail[:,:,1] > 211] = (25,31,46)
+        im[480:501,35:89] = bar
+        target = "铁矿等级达到22级"
+        self.reader.read.side_effect = lambda im,b,s: "19:16:16" if b[2]==108 else "铁矿等级21"
+        self.assertTrue(flow.running_state(self.reader,im,target))
+        self.assertFalse(flow.running_state(self.reader,im,"煤矿等级达到22级"))
+        self.assertFalse(flow.running_state(self.reader,im,"铁矿等级达到21级"))
+        with patch("main_task.clock_digits",return_value=None):
+            self.reader.read.side_effect = lambda im,b,s: "19:76:16" if b[2]==108 else "铁矿等级21"
+            self.assertFalse(flow.running_state(self.reader,im,target))
+        self.reader.read.side_effect = lambda im,b,s: "19:16:16" if b[2]==108 else "铁矿等级21"
+        im[480:501,71:89] = (25,31,46)
+        self.assertFalse(flow.running_state(self.reader,im,target))
+
+    def test_furnace_low_bar_keeps_hundreds_of_hours_and_checks_panel(self):
+        from quest import reference
+        im = self.city.copy()
+        im[559:580,35:89] = reference("build_progress")
+        im[767:823,132:345] = (30,190,250)
+        target = "火炉等级达到23级"
+        clocks = ["165:08:55","165·08:55","165:08:55",""]
+        self.reader.read.side_effect = lambda im,box,s: (
+            clocks[s-2] if box[2]==108 else "属性提升" if box[1]==390 else "火炉等级22")
+        self.assertEqual(flow.furnace_seconds(self.reader,im,target),594535)
+        self.assertEqual(flow.running_speed_button(self.reader,im,target),(238,795))
+        class HDFrame(np.ndarray):
+            pass
+        blurred = im.copy().view(HDFrame)
+        blurred[559:580,35:89] = 0
+        self.assertFalse(flow.furnace_seconds(self.reader,blurred,target))
+        blurred.source_pixels = im.repeat(2,0).repeat(2,1)
+        self.assertEqual(flow.furnace_seconds(self.reader,blurred,target),594535)
+        self.assertFalse(flow.furnace_seconds(self.reader,blurred,"铁矿等级达到23级"))
+        self.assertFalse(flow.running_state(self.reader,im,"铁矿等级达到23级"))
+        self.assertFalse(flow.running_state(self.reader,im,"火炉等级达到22级"))
+        speed = test_main_task.MainTests().build_frame("title","use","gold")
+        clicks = []
+        task = MainTask(self.reader,lambda: speed if clicks else im,
+                        lambda x,y,d: clicks.append((x,y)),self.stop,Mock(),3100,Mock())
+        task.build_target = target
+        with patch("speedups.inventory",return_value=[Item("build",60,130,(78,346))]), \
+             patch("main_task.build_timer",return_value=234535), \
+             patch("frame_diagnostics.failure") as failure:
+            task.build()
+        self.assertEqual(clicks,[(238,795)])
+        self.assertIn("工期594535秒",failure.call_args.args[3])
+        clocks[-1] = "65:08:55"
+        self.assertFalse(flow.running_state(self.reader,im,target))
+        clocks[:] = ["165:60:00"]*4
+        self.assertFalse(flow.running_state(self.reader,im,target))
+        clocks[:] = ["165:08:55"]*4
+        im[559:580,71:89] = 0
+        self.assertFalse(flow.running_state(self.reader,im,target))
+
+    def test_full_green_bar_uses_complete_white_clock_only(self):
+        from quest import reference
+        im = self.city.copy()
+        sample = reference("build_progress")
+        im[484:484+sample.shape[0],36:36+sample.shape[1]] = sample
+        self.reader.read.side_effect = lambda im,box,s: "001:39" if box[2]==108 else "伐木场等级21"
+        with patch("main_task.clock_digits",return_value="002139") as clock:
+            self.assertTrue(flow.running_state(self.reader,im,"伐木场等级达到22级"))
+            clock.return_value = None
+            self.assertFalse(flow.running_state(self.reader,im,"伐木场等级达到22级"))
+
+    def test_furnace_effect_sheet_with_hand_has_no_production_clock(self):
+        from city_build import build_recommendation
+        from return_path import escape
+        im = self.staged(309,True)
+        im[383:440] = 0
+        im[335:381,427:470] = 0
+        target = "火炉等级达到23级"
+        self.reader.labels.return_value = []
+        effect = "当前效果"
+        self.reader.read.side_effect = lambda im,box,*args: {219:"火炉等级22",176:effect}.get(box[2],"")
+        with patch("task_guides.near_target",return_value=True):
+            step = flow.progress(self.reader,im,target)
+            self.assertTrue(step and step.ready)
+            self.assertEqual(build_recommendation(self.reader,im)[0],("火炉",22))
+            self.assertEqual(escape(self.reader,im)[0],"建筑详情")
+            self.assertIsNone(flow.progress(self.reader,im,"铁矿等级达到23级"))
+            effect = "升级中"
+            self.assertIsNone(flow.progress(self.reader,im,target))
+            effect = "当前效果"
+            im[360:370,200:330] = (28,29,68)
+            self.assertIsNone(flow.progress(self.reader,im,target))
+
+    def test_furnace_missing_materials_does_not_spend_or_hold_reservation(self):
+        task = Mock(build_db=self.db)
+        identity = ("火炉",22)
+        self.assertTrue(flow.reserve_upgrade(self.db,identity))
+        offer = flow.Upgrade(identity,(347,805),("wood",),("wood",))
+        flow.submit_offer(task,offer,"火炉等级达到23级",False)
+        task.click.assert_not_called()
+        self.assertTrue(flow.reserve_upgrade(self.db,identity))
+
+    def test_full_iron_bar_needs_matching_wide_name_read(self):
+        im = self.staged(309,True)
+        self.reader.read.side_effect = lambda im,box,s: "铁矿等级21" if box[0]==0 and box[2]==176 else "等级21"
+        self.assertTrue(flow.progress(self.reader,im,"铁矿等级达到22级").ready)
+        self.assertIsNone(flow.progress(self.reader,im,"煤矿等级达到22级"))
+
+    def test_guided_covered_arrow_requires_full_progress_and_next_level_lock(self):
+        target = "铁矿等级达到22级"
+        def read(im,box,s):
+            return {176:"铁矿等级21",220:lock,94:"升级",90:"耗时" if box[0]==80 else "产出》"}.get(box[2],"")
+        self.reader.read.side_effect = read
+        lock = "需要建筑等级达到:22级"
+        im = self.staged(309,True)
+        im[325:385,395:470] = 0
+        im[633:680,134:342] = 98
+        im[388:430,60:200] = 0
+        self.assertIsNone(flow.progress(self.reader,im,target))
+        with patch("task_guides.near_target",return_value=True):
+            step = flow.progress(self.reader,im,target)
+            self.assertTrue(step.ready)
+            self.assertEqual(step.identity,("铁矿",21))
+            self.assertIsNone(flow.progress(self.reader,im,"煤矿等级达到22级"))
+            lock = "需要建筑等级达到:23级"
+            self.assertIsNone(flow.progress(self.reader,im,target))
+            lock = "需要建筑等级达到:22级"
+            im[360:370,200:330] = (28,29,68)
+            self.assertIsNone(flow.progress(self.reader,im,target))
+
+    def test_guided_speed_with_split_yellow_fill_requires_matching_target_and_glyph(self):
+        from quest import reference
+        im = np.zeros_like(self.city)
+        sample = reference("build_progress")
+        im[479:479+sample.shape[0],35:35+sample.shape[1]] = sample
+        im[480:500,95:220] = (122,235,122)
+        im[760:815,132:344] = (30,190,250)
+        im[760:815,215:261] = 0
+        target = "伐木场等级达到22级"
+        self.reader.read.side_effect = lambda im,box,s: ("升级中" if box[2] == 51 else
+            "10:24:38" if box[2] == 108 else "伐木场等级21")
+        with patch.object(flow, "building_icon", side_effect=lambda im,key:(238,788) if key=="speed" else None):
+            self.assertEqual(flow.running_speed_button(self.reader,im,target), (238,788))
+            self.assertIsNone(flow.running_speed_button(self.reader,im,"铁矿等级达到22级"))
+            im[760:815,132:180] = 0
+            self.assertIsNone(flow.running_speed_button(self.reader,im,target))
+
+    def test_wall_only_uses_small_unobstructed_upper_snow_patch(self):
+        from troop_training import blank_snow_below
+        im = np.zeros_like(self.city)
+        im[209:242,369:402] = (212,186,166)
+        self.assertIsNone(blank_snow_below(im,(237,513),allow_above=True))
+        self.assertEqual(blank_snow_below(im,(237,513),allow_above=True,wall=True),(385,225))
+        im[220,380] = 0
+        self.assertIsNone(blank_snow_below(im,(237,513),allow_above=True,wall=True))
+
     def test_full_bar_opens_normal_timed_confirmation(self):
         ready = panel()
         ready[770:806,405:437] = (184,210,244)

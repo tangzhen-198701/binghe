@@ -22,14 +22,20 @@ def _arrow(image, left, right, template, limit=.08):
 def drawer_handle(image):
     """The world map's magnifier sits behind the translucent right chevron."""
     for sample in ("raid35", "raidqueue"):
-        point = _arrow(image, 0, 37, reference(sample)[367:397,7:29])
-        if point:
-            x,y = point
-            # Require the lit chevron itself, even when the lens and the
-            # surrounding button border are visible through an overlay.
-            tip = image[y-9:y+9,x-7:x+4]
-            if np.count_nonzero(tip.min(axis=2) > 180) >= 32:
-                return point
+        template = reference(sample)[367:397,7:29]
+        point = _arrow(image, 0, 37, template)
+        if not point:
+            # Snow and rooftops show through the rim. Only accept a near
+            # match if the inner arrow independently agrees at that centre.
+            point = _arrow(image, 0, 37, template, .09)
+            if not point or _arrow(image, 0, 37, template[4:-4,4:-4], .06) != point:
+                continue
+        x,y = point
+        # Require the lit chevron itself, even when the lens and the
+        # surrounding button border are visible through an overlay.
+        tip = image[y-9:y+9,x-7:x+4]
+        if np.count_nonzero(tip.min(axis=2) > 180) >= 32:
+            return point
 
 
 def queue_map(image):
@@ -82,7 +88,7 @@ _NUMBERED = re.compile(r"(?:出征|行军)队列[0-9]+")
 _STATUS = re.compile(rf"空闲中|点击解锁|未解锁|(?:出征|行军|返回|归来|返程|采集|驻守|集结|增援)中|{_TIMER.pattern}")
 
 
-def _white_timer(reader, panel, center):
+def white_timer(reader, panel, center):
     # A green progress bar can obscure white digits in grayscale.
     digits = panel[center-10:center+10,54:179].min(axis=2)
     padded = np.pad(digits,3)
@@ -120,7 +126,7 @@ def _march_rows(reader, panel, lines, heading, top, bottom):
             status = field(center+18, _STATUS)
             if not status:
                 # A timer can only mark an already numbered row occupied.
-                status = _white_timer(reader,panel,center+18)
+                status = white_timer(reader,panel,center+18)
         if status in ("点击解锁", "未解锁"):
             return (used, index-1) if index > 1 else None
         if not status:
@@ -172,7 +178,7 @@ def _summary(reader, panel, headings):
         bottom = headings[i+1][0] if i+1 < len(headings) else len(panel)
         timers = []
         for center in range(y+42,bottom-9,47):
-            value = _white_timer(reader,panel,center)
+            value = white_timer(reader,panel,center)
             if value:
                 timers.append(value)
         yield " ".join([name,*timers])

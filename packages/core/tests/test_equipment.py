@@ -132,6 +132,103 @@ class EquipmentTests(TestCase):
         improve(self.task,self.history,self.goal)
         return [c.args[0] for c in self.task.click.call_args_list]
 
+    def ordered(self):
+        from hero_plan import Turn, empty
+        turn = Turn(Path(self.enterContext(TemporaryDirectory())), self.task.log)
+        turn.plan = dict(empty(), version=7, enhance=["q", "d"], forge=["d", "q"])
+        turn.roster["heroes"] = [dict(id="d", name="貂蝉"), dict(id="q", name="小乔")]
+        self.enterContext(patch("hero_plan.active", return_value=turn))
+        self.enterContext(patch("hero_walk.roster"))
+        self.enterContext(patch("hero_walk.first"))
+        self.enterContext(patch("hero_walk.stable", return_value=(62,818)))
+        self.seek = self.enterContext(patch("hero_walk.seek", return_value=(self.image, None)))
+        def identify(im, rows):
+            return self.seek.call_args.args[-1] if im is self.image else None
+        self.enterContext(patch("hero_walk.identify", side_effect=identify))
+        self.task.frame.return_value = np.zeros_like(self.image)
+        return turn
+
+    def test_saved_orders_independent_wait_and_no_substitute(self):
+        turn = self.ordered()
+        enhance = parse_goal("进行装备强化1次0/1")
+        forge = parse_goal("装备锻造1次0/1")
+        turn.plan["wait_forge"] = True
+        with patch("equipment._improve_hero", side_effect=["short","submitted","short"]) as act:
+            for goal in (enhance, enhance, forge, forge):
+                improve(self.task, self.history, goal)
+        self.assertEqual([(c.args[3], c.args[-1]) for c in act.call_args_list],
+                         [("小乔","enhance"),("貂蝉","enhance"),("貂蝉","forge")])
+        self.assertEqual([c.args[-1]["id"] for c in self.seek.call_args_list], ["q","d","d"])
+        self.task.select_card.assert_not_called()
+        self.assertFalse(turn.blocked)
+
+    def test_no_order_no_wear_and_ambiguous_result_stops_turn(self):
+        from quest import ReportRetry
+        turn = self.ordered()
+        turn.plan["enhance"] = []
+        improve(self.task, self.history, parse_goal("进行装备强化1次0/1"))
+        self.task.frame.assert_not_called()
+        with patch("equipment._improve_hero", return_value="uncertain") as act:
+            with self.assertRaises(ReportRetry):
+                improve(self.task, self.history, parse_goal("装备锻造1次0/1"))
+            self.assertTrue(turn.blocked)
+            act.assert_called_once()
+        self.task.select_card.assert_not_called()
+        self.task.click.assert_not_called()
+
+    def test_account_enhancement_never_forges_and_forge_never_enhances(self):
+        turn = self.ordered()
+        self.badge.return_value = True
+        for title, pages, forbidden in (
+                ("进行装备强化1次0/1", ["强化","filled","filled","up"], (125,610)),
+                ("装备锻造1次0/1", ["锻造","stone","stone","forged"], (330,610))):
+            self.task.click.reset_mock()
+            self.task.frame.side_effect = [np.zeros_like(self.image)] + [self.image]*15
+            self.task.reader.labels.side_effect = [self.data[p] for p in
+                ("hero","worn","worn","worn","worn","detail",*pages,"detail")]
+            improve(self.task, self.history, parse_goal(title))
+            actions = [c.args[0] for c in self.task.click.call_args_list]
+            self.assertNotIn(forbidden, actions)
+            self.assertEqual(actions.count((345,653)), 1)
+        self.assertFalse(turn.blocked)
+        self.assertEqual(self.history.db.execute("SELECT kind,state FROM actions").fetchall(),
+                         [("装备强化","confirmed"),("装备锻造","confirmed")])
+
+    def test_ordered_forge_reserve_and_next_hero(self):
+        self.ordered()
+        self.badge.return_value = True
+        self.task.policy = replace(current_rules(), forge_stone_reserve=101)
+        # Each seek supplies the first attribute frame, then capture one frame per sheet.
+        self.task.frame.side_effect = ([np.zeros_like(self.image)] + [self.image]*8
+                                       + [np.zeros_like(self.image)] + [self.image]*10)
+        self.data["enough"] = self.data["锻造"] + lines("锻造石:106/5")
+        start = ("hero","worn","worn","worn","worn","detail","锻造")
+        self.task.reader.labels.side_effect = [self.data[p] for p in
+            (*start,"stone","detail",*start,"enough","enough","forged","detail")]
+        improve(self.task, self.history, parse_goal("装备锻造1次0/1"))
+        self.assertEqual([c.args[-1]["id"] for c in self.seek.call_args_list], ["d","q"])
+        self.assertEqual(self.history.db.execute("SELECT kind,state FROM actions").fetchall(),
+                         [("装备锻造","confirmed")])
+
+    def test_ordered_disabled_enhance_and_pending_do_not_enter(self):
+        self.ordered()
+        self.task.policy = replace(current_rules(), allow_equipment_enhance=False)
+        improve(self.task, self.history, parse_goal("进行装备强化1次0/1"))
+        self.history.record("装备强化")
+        improve(self.task, self.history, parse_goal("装备锻造1次0/1"))
+        self.task.frame.assert_not_called()
+        self.task.click.assert_not_called()
+
+    def test_wearer_must_match_before_wear(self):
+        from quest import ReportRetry
+        turn = self.ordered()
+        self.task.frame.side_effect = [np.zeros_like(self.image), self.image, self.image.copy()]
+        self.task.reader.labels.side_effect = [self.data[p] for p in ("hero","worn","worn")]
+        with self.assertRaises(ReportRetry):
+            improve(self.task, self.history, parse_goal("装备锻造1次0/1"))
+        self.assertEqual([c.args[0] for c in self.task.click.call_args_list], [(427,820)])
+        self.assertTrue(turn.blocked)
+
     def test_wear_only_after_specific_hero_and_red_slot_only(self):
         self.slots.return_value = []
         self.assertEqual(self.replay(), [(427,820),(350,706)])

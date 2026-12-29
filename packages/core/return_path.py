@@ -34,6 +34,18 @@ def escape(reader, image):
     from campaign_rewards import new_hero_continue
     if point := new_hero_continue(reader,image):
         return "新武将展示",point
+    # A hero detail and its parent list share the same back arrow. Keep
+    # independent one-tap limits so a stuck detail cannot be dismissed twice.
+    from hero_training import first_card, is_roster
+    if first_card(image) and is_roster(reader,image):
+        from main_task import icon
+        if point := icon(image,"return"):
+            return "武将列表",point
+    from beacon import locate
+    if (point := locate(image,"nobility_close",(421,98,461,139),.85)):
+        if (reader.read(image,(184,100,107,35),4) == "切磋记录"
+                and "切磋次数" in reader.read(image,(142,143,159,33),4)):
+            return "切磋记录",point
     if point := level_exit(reader,image):
         return "烽火台升级结算",point
     if point := join_dismiss(reader,image):
@@ -71,7 +83,7 @@ def escape(reader, image):
     from report_build import menu as building_menu
     from troop_training import blank_snow_below
     if building := building_menu(reader,image,None,recovery=True):
-        if point := blank_snow_below(image,building[2],allow_above=True):
+        if point := blank_snow_below(image,building[2],allow_above=True,wall=building[1]=="城墙"):
             return "城内建筑菜单", point
     if point := panel_close(reader.labels(image),image):
         return "科研加速", point
@@ -103,9 +115,11 @@ def escape(reader, image):
     # including the older full progress bar without a close cross.
     from main_task import building_icon
     from construction import _identity, recommended, housing_backdrop
-    from report_build import running_detail
+    from report_build import furnace_detail, running_detail
     if point := housing_backdrop(reader,image):
         return "民居家具详情", point
+    if furnace := furnace_detail(reader,image):
+        return "建筑详情",(238,furnace.button[1]-41)
     arrow = building_icon(image,"arrow")
     if not arrow:
         # The pointing hand hides the outer edge of the full-bar arrow.
@@ -131,7 +145,7 @@ def escape(reader, image):
             if (390 <= arrow[0] <= 430 and 260 <= y <= 510
                     and _identity(reader,image,(0,y-25,176,38))
                     and reader.read(image,(80,y+26,90,31),3) == "耗时"
-                    and reader.read(image,(309,y+26,90,31),3) == "产出"
+                    and any(reader.read(image,(309,y+26,90,31),s).rstrip("》、`") == "产出" for s in (3,4))
                     and reader.read(image,(192,y+277,94,48),3) == "升级"):
                 return "建筑进度详情",(238,y-41)
             # The idle furnace and other building details use the same

@@ -9,6 +9,7 @@ from frame_diagnostics import failure
 from visual_controls import stacked_buttons
 
 from beacon import locate, reward_continue
+from campaign_rewards import new_hero_continue
 from quest import ReportRetry, exit_city
 
 POOLS = ("普通招募", "高级招募")
@@ -194,18 +195,29 @@ def recruit(task, daily):
         entry = submit_once(daily, key, lambda: task.click(button, 3))
         if entry is None:
             continue
-        image = task.frame()
-        def result(im):
-            return reward_exit(task.reader, im) or read_page(im)
 
-        observed = observe(capture, result, initial=image, attempts=5, matches=1,
-                           interval=.45, stop=task.stop)
-        image = observed.image
-        if isinstance(observed.value, tuple) and verify_once(
-                capture, lambda im: reward_exit(task.reader, im), observed.value, previous=image):
-            task.click(observed.value)
-            image = observe(capture, read_page, attempts=5, matches=1, interval=.4,
-                            stop=task.stop).image
+        def result(im):
+            if name == "普通招募" and (point := new_hero_continue(task.reader, im)):
+                return None if hero_dismissed else ("新武将", point)
+            if point := reward_exit(task.reader, im):
+                return "奖励", point
+            return read_page(im)
+
+        # The hero showcase may precede the normal reward. Neither proves a draw.
+        for hero_dismissed in (False, True):
+            observed = observe(capture, result, attempts=5, matches=1, interval=.45, stop=task.stop)
+            image = observed.image
+            if not isinstance(observed.value, tuple):
+                break
+            kind, point = observed.value
+            if not verify_once(capture, result, observed.value, previous=image):
+                break
+            task.click(point)
+            if kind == "奖励":
+                image = observe(capture, read_page, attempts=5, matches=1, interval=.4,
+                                stop=task.stop).image
+                break
+            task.log(f"{name} · 已核实新武将展示，点底部继续，等待招募结果")
         page = RecruitmentPage(task.reader, image)
         if page.single_draw(index) == "cost":
             daily.confirm(entry)

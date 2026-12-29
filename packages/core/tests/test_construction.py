@@ -95,6 +95,34 @@ class Construction(unittest.TestCase):
             self.assertIsNone(build.idle_build(image))
         self.assertEqual(len(self.replay(self.city,self.busy,self.city)),2)
 
+    def test_translucent_idle_row_requires_two_exact_reads_and_same_row_icons(self):
+        image = self.idle.copy()
+        # The idle caption blends into the map. Keep the hammer and arrow sharp.
+        tile = build._sample("idle")
+        h,w = tile.shape[:2]
+        noise = np.random.default_rng(3).integers(0,256,tile.shape,dtype=np.uint8)
+        image[274-h//2:274-h//2+h,108-w//2:108-w//2+w] = cv2.addWeighted(tile,.54,noise,.46,0)
+        self.assertIsNone(build.idle_build(image))
+        self.reader.read.side_effect = lambda im,box,s: "空闲中" if s in (3,5) else ""
+        self.assertEqual(build.idle_build(image,self.reader),(193,264))
+        for status in ("点击解锁","升级中","空闲","00:08:20"):
+            self.reader.read.side_effect = lambda im,box,s: "空闲中" if s == 3 else status
+            self.assertIsNone(build.idle_build(image,self.reader))
+        self.reader.read.side_effect = None
+        self.reader.read.return_value = "空闲中"
+        for x in (23,193):
+            bad = image.copy()
+            bad[245:281,x-18:x+18] = 0
+            self.assertIsNone(build.idle_build(bad,self.reader))
+
+    def test_busy_build_log_needs_both_rows_and_rejects_an_unverified_idle_row(self):
+        with patch("town_queue.white_timer",return_value=""):
+            for status in ("空闲中","", "11:76:00"):
+                self.reader.read.side_effect = ["2天22:07:03",status]
+                self.assertIsNone(build.occupied_slots(self.reader,self.busy))
+            self.reader.read.side_effect = ["00:48:41","点击解锁"]
+            self.assertEqual(build.occupied_slots(self.reader,self.busy),"00:48:41、点击解锁")
+
     def test_unknown_or_nonmaterial_prerequisites_block_submission(self):
         for key in ("wood","food","coal","iron"):
             self.assertEqual(build.upgrade_panel(self.reader,panel([key])).missing,(key,))

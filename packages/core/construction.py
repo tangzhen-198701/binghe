@@ -45,14 +45,24 @@ def construction_heading(im):
                     and _find(im,"heading",(0,y,104,y+65),.74)))
 
 
-def idle_build(im):
+def idle_build(im, reader=None):
     heading = construction_heading(im)
     if not heading:
         return
     # Require all three marks in the same row and only under 建造队列.
     for offset in (42,89):
         y = heading[1]+offset
-        idle = _find(im,"idle",(53,y-17,173,y+18))
+        box = (53,y-17,173,y+18)
+        idle = _find(im,"idle",box)
+        if not idle and reader is not None:
+            # The map shows through the idle caption. A weak template alone
+            # never authorizes opening a slot (the locked row has an arrow too).
+            idle = _find(im,"idle",box,.68)
+            if idle:
+                x,cy = idle
+                reads = (reader.read(im,(x-27,cy-12,54,23),s) for s in (4,3,5))
+                if sum(word == "空闲中" for word in reads) < 2:
+                    continue
         if not idle:
             continue
         y = idle[1]
@@ -60,6 +70,23 @@ def idle_build(im):
         go = _find(im,"shortcut",(162,y-33,232,y+10),.75)
         if hammer and go and abs(hammer[1]-go[1]) <= 6:
             return go
+
+
+def occupied_slots(reader, im):
+    """Read-only evidence for a skip. Never use these strings to click."""
+    from town_queue import white_timer
+    heading = construction_heading(im)
+    if not heading:
+        return
+    rows = []
+    for offset in (42,89):
+        y = heading[1]+offset
+        box = (62,y-12,110,24)
+        status = white_timer(reader,np.asarray(im),y) or reader.read(im,box,4,195)
+        if not re.fullmatch(r"点击解锁|未解锁|(?:[1-9]\d?天)?\d{2}:[0-5]\d:[0-5]\d", status):
+            return
+        rows.append(status)
+    return "、".join(rows)
 
 
 def _identity(reader, im, box):
@@ -74,8 +101,8 @@ def _identity(reader, im, box):
             readings.add(identity)
 
 
-def housing_backdrop(reader, im):
-    """Dismiss a guided residential furniture panel without tapping either upgrade."""
+def housing_guide(reader, im):
+    """Identify the residence and the hand above the furniture controls."""
     from task_guides import fingertips
     from gameplay import current_rules
     if not current_rules().guide_target_assist:
@@ -91,7 +118,13 @@ def housing_backdrop(reader, im):
         return
     if (reader.read(im,(153,y+94,170,42),4) == "当前选择"
             and re.fullmatch(r"需要建筑等级达到:?[1-9]\d?级",reader.read(im,(109,y+257,270,45),4))):
-        return 238,y-45
+        return identity,y
+
+
+def housing_backdrop(reader, im):
+    """Dismiss a guided residential furniture panel without tapping either upgrade."""
+    if guide := housing_guide(reader, im):
+        return 238,guide[1]-45
 
 
 def recommended(reader, im):

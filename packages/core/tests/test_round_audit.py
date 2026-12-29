@@ -7,6 +7,23 @@ from round_audit import RoundEvents, verdict
 
 
 class AuditTests(unittest.TestCase):
+    def test_incidental_handshake_is_not_a_hero_action(self):
+        sink = RoundEvents(Queue())
+        with sink.capture("普通",[("每日任务",("每日必做",))],current_rules()) as report:
+            sink.put(("每日任务","执行中"))
+            sink.put("本轮目标 · 武将 · 核对任务行")
+            sink.put("支线任务 · 将1名武将提升至70级 0/1")
+            sink.put("同盟互助 · 点击一次绿色握手")
+            sink.put("升级 · 培养顺序 未启用，保留资源")
+        state,reason = next((s,r) for g,n,s,r in report.rows() if n=="武将")
+        self.assertEqual(state,"未尝试")
+        self.assertNotIn("握手",reason)
+        self.assertIn("保留资源",reason)
+
+    def test_construction_start_needs_confirmation(self):
+        self.assertEqual(verdict(["建造 · 已确认民居己升级中"])[0],"有成功记录")
+        self.assertNotEqual(verdict(["建造 · 未确认开工，保留待核实记录，不重复提交"])[0],"有成功记录")
+
     def test_daily_guided_tasks_have_separate_outcomes(self):
         sink = RoundEvents(Queue())
         with sink.capture("普通",[("每日任务",("每日必做",))],current_rules()) as report:
@@ -38,6 +55,9 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(verdict([win,"演武场 · 未确认结果",end])[0],"有成功也有异常")
         self.assertEqual(verdict(["盟友宝藏帮助 · 已核实","盟友宝藏 · 剩余 2 次，本轮无可操作条目"])[0],"有成功记录")
         self.assertEqual(verdict(["个人宝藏领取 · 已核实"])[0],"有成功记录")
+        end = ["个人宝藏领取 · 已核实","个人宝藏 · 次数已用完"]
+        self.assertEqual(verdict(end)[0],"有成功记录")
+        self.assertEqual(verdict(end+["个人宝藏 · 未确认派遣"])[0],"有成功也有异常")
     def test_report_scan_without_matching_first_goal_is_not_a_failure(self):
         sink = RoundEvents(Queue())
         with sink.capture("普通",[("任务奏报",())],current_rules()) as report:

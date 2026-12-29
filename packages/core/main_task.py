@@ -15,6 +15,46 @@ from quest import ReportRetry, control, exit_city, match_icon, reference, report
 from report_goals import parse_goal, visible_progress
 
 
+def visit_key(goal):
+    if goal.kind == "武器":
+        from hero_plan import active, MODE_LABELS
+        if active() is not None:
+            return MODE_LABELS[goal.equipment_mode]
+    return goal.camp if goal.kind == "训练" else goal.kind
+
+
+def cultivation_skip(goal):
+    from hero_plan import active, MODE_LABELS
+    turn = active()
+    if turn is None:
+        return "分阶升星需要账号培养方案" if goal.star_stage else None
+    if turn.blocked:
+        return "武将培养已暂停"
+    mode, resource = ("star","碎片") if goal.kind == "升星" else ("level","经验")
+    if not turn.plan["version"] or not turn.plan[mode]:
+        return f"{MODE_LABELS[mode]}顺序为空，保留{resource}"
+    if mode in turn.used:
+        return MODE_LABELS[mode] + "本轮已检查"
+
+
+def equipment_skip(task, goal):
+    from hero_plan import active, MODE_LABELS
+    if not task.preferences.allow_equipment_fodder:
+        return "培养偏好已禁用装备材料"
+    mode = goal.equipment_mode
+    label = MODE_LABELS[mode]
+    if not getattr(task.policy, "allow_equipment_" + mode):
+        return label + "已禁用"
+    turn = active()
+    if turn is not None:
+        if turn.blocked:
+            return "武将培养已暂停"
+        if not turn.plan["version"] or not turn.plan[mode]:
+            return label + "顺序为空，保留装备材料"
+        if mode in turn.used:
+            return label + "本轮已检查"
+
+
 def task_source(title, y):
     return "支线任务" if title == "主线任务" and y != 216 else title
 
@@ -188,7 +228,7 @@ def selected(image,item):
     for ix,iy,dx,dy in ((0,0,-38,-38),(76,0,38,-38),(0,75,-38,37),(76,75,38,37)):
         cx,cy = x+dx,y+dy
         area = image[max(0,cy-16):cy+16,max(0,cx-16):cx+16]
-        if not match_icon(area,sample[iy:iy+18,ix:ix+18],.76,(1,.95,1.05)):
+        if not match_icon(area,sample[iy:iy+18,ix:ix+18],.76,(1,.95,1.05,17/18)):
             return False
     return True
 
@@ -211,7 +251,11 @@ def selected_count(reader, image, use, minutes, limit, *, single=False, labels=(
                     raw = nearby[0]
             if not raw:
                 from speedups import slider_digit
-                digit = slider_digit(image[y-87:y-50,x+107:x+179])
+                crop = image[y-87:y-50,x+107:x+179]
+                digit = slider_digit(crop)
+                if digit is None and minutes == 1 and building_icon(image,"title"):
+                    from speedups import slider_pair
+                    digit = slider_pair(crop)
                 native = getattr(image,"source_pixels",None)
                 if digit is None and native is not None and native.shape[1] < 476:
                     scaled = cv2.resize(native,(476,846))
@@ -497,7 +541,7 @@ class MainTask:
             candidates = [next(resources) if c[0].kind == "采集" else c for c in candidates]
         for goal, box, y, scale in candidates:
             kind = goal.kind
-            visit = goal.camp if kind == "训练" else kind
+            visit = visit_key(goal)
             source = task_source(title, y)
             if kind == "武器" and goal.quality == "传奇" and goal.title.endswith("装备"):
                 self.log(f"未执行 · {goal.title} · 跳过传奇装备持有任务")
@@ -522,8 +566,11 @@ class MainTask:
                 previous_source, before, retried = self.arena_check
                 if (source, goal.title, goal.total) != (previous_source, before.title, before.total):
                     continue
-            if kind == "武器" and not self.preferences.allow_equipment_fodder:
-                self.log("未执行 · 武器 · 培养偏好已禁用装备材料")
+            if kind == "武器" and (reason := equipment_skip(self, goal)):
+                self.log("未执行 · 武器 · " + reason)
+                continue
+            if kind in ("武将","升星") and (reason := cultivation_skip(goal)):
+                self.log(f"未执行 · {kind} · {goal.title} · {reason}")
                 continue
             if kind == "采集" and (goal.resource in self.gather_tried
                                   or self.gather_sent >= self.policy.gather_limit):
@@ -607,7 +654,7 @@ class MainTask:
                 daily = Daily(phone, self.reader, stop=self.stop, log=self.log)
                 with closing(daily.db):
                     self.click(point, 3)
-                    promote(self, daily, goal.level)
+                    promote(self, daily, goal.level, stage=goal.star_stage)
                     self.leave()
                 return True
             if kind == "同盟捐助":
@@ -878,6 +925,10 @@ class MainTask:
                     "列表已打开，首行卡片或间隙未确认" if roster is not None else "未确认武将列表页")
 
     def hero(self, count, target):
+        from hero_plan import active
+        if active() is not None:
+            from hero_walk import cultivate
+            return cultivate(self, None, "level", target)
         first = self.policy.hero_level_first
         candidates = (training.FIRST,)*16 if first else self.priority[:count]
         for index, name in enumerate(candidates):
@@ -1007,13 +1058,15 @@ class MainTask:
         return menu(self.reader,image,self.build_target)
 
     def build(self):
-        from report_build import advance, busy_close, centered, confirmation, matches, progress, queue_message, running_detail, running_speed_button, upgrade
+        from report_build import (advance, busy_close, centered, confirmation, furnace_seconds, matches, progress,
+                                  queue_message, running_detail, running_free_button, running_speed_button, upgrade)
         from speedups import inventory, construction_counts, construction_affordable
         self.free_clicked = False
         self.build_close_only = False
         focused = False
         opened_detail = False
         opened_speed = False
+        detail_seconds = None
         notice_closed = False
         for attempt in range(4):
             image, scale = self.panel_frame()
@@ -1030,16 +1083,26 @@ class MainTask:
                     self.build_close_only = True
                     self.log("建造 · 队列不足，关闭后继续其他任务")
                     return
+                free = running_free_button(self.reader,image,self.build_target) if self.policy.scene_free else None
+                if free:
+                    if running_free_button(self.reader,self.frame(),self.build_target) != free:
+                        continue
+                    self.free_clicked = True
+                    self.log("建造 · 已核实目标施工详情，点击绿色免费完成，回查任务进度")
+                    self.click(free,2)
+                    return
                 direct = running_speed_button(self.reader,image,self.build_target)
                 if direct:
                     if not self.policy.build_detail_speed:
                         self.log("建造 · 已在施工，详情页加速已关闭")
                         return
-                    if running_speed_button(self.reader,self.frame(),self.build_target) != direct:
+                    fresh = running_speed_button(self.reader,self.frame(),self.build_target)
+                    if not fresh or max(abs(a-b) for a,b in zip(direct,fresh)) > 2:
                         continue
+                    detail_seconds = furnace_seconds(self.reader,self.last_image,self.build_target)
                     self.log("建造 · 已核实目标建筑施工倒计时及底部黄色加速按钮，点击进入建造加速")
                     opened_speed = True
-                    self.click(direct,1.5)
+                    self.click(fresh,1.5)
                     image, scale = self.panel_frame()
                 detail = None if opened_speed else running_detail(self.reader,image,self.build_target)
                 if detail:
@@ -1170,7 +1233,9 @@ class MainTask:
                     return
                 if not title:
                     if previous and attempt >= 2:
-                        self.log("建造面板已关闭，返回核对任务")
+                        from frame_diagnostics import failure
+                        failure(self.log, "建造", self.last_image,
+                                f"加速面板不再可见，最后一批{cost}分钟扣量待核实，不追加，返回核对任务")
                         return
                     continue
                 if paid_complete:
@@ -1179,6 +1244,11 @@ class MainTask:
                 items = inventory(image)
                 counts = construction_counts(items)
                 seconds = build_timer(self.reader,image,title)
+                if not previous and detail_seconds and (seconds is None or abs(detail_seconds-seconds)>120):
+                    from frame_diagnostics import failure
+                    failure(self.log,"建造",image,
+                            f"火炉详情工期{detail_seconds}秒与加速面板{seconds}秒未核对一致，不使用加速")
+                    return
                 if previous:
                     expected, max_time, sent = previous
                     if counts != expected:
@@ -1187,6 +1257,7 @@ class MainTask:
                         elapsed = time.monotonic()-sent
                         if seconds is None or not max_time-elapsed-15 <= seconds <= max_time:
                             continue
+                    self.log(f"建造 · 已核实上一批{cost}分钟扣量和工期变化")
                 if counts:
                     break
             else:
@@ -1268,7 +1339,7 @@ class MainTask:
                 failure(self.log,"建造加速",fresh,f"三次复核仍未确认{reason}，跳过")
                 return
             paid_complete = minutes == 1 and count < item.count and maximum_minutes(fresh,button)
-            self.log(f"建造可用库存{total}分钟，保留{self.reserve}分钟，按总时间{cost}分钟使用{count}件{minutes}分钟道具")
+            self.log(f"建造 · 可用库存{total}分钟，保留{self.reserve}分钟，剩余工期{remaining}秒，准备使用{count}件{minutes}分钟道具，共{cost}分钟")
             self.click(tuple(round(v/fresh_scale) for v in button),1)
             expected = counts.copy()
             expected[kind,minutes] -= count

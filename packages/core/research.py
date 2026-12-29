@@ -44,19 +44,35 @@ def panel_close(lines, image, heading="科研加速"):
 
 def academy_accel(reader, image):
     from beacon import locate
+    from task_guides import near_target
     # The pulsing guide covers the right chevron and part of the label.
     # Require the academy title and either the label or the adjacent
     # research flag in the same four-button menu. Never tap the flag.
     point = locate(image, "research_accel", (200, 315, 413, 707), .74)
     if point:
         x, y = point
-        from task_guides import near_target
         if (reader.read(image, (x-81, y-197, 105, 40), 3) == "太学院"
                 and (locate(image, "academy_research_flag", (x+32, y-73, x+87, y-14), .87)
                      or reader.read(image, (x-34, y+17, 68, 35), 3).strip("`.,") == "加速"
                      or locate(image, "research_accel_label", (x-13, y+18, x+21, y+45), .85)
                      or near_target(image,point,32))):
             return point
+    else:
+        # When the guide hides the right chevron, anchor on the neighbouring
+        # research flag and verify the visible left chevron at its exact offset.
+        from quest import game_sample, match_icon
+        flag = locate(image, "academy_research_flag", (295,420,371,500), .90)
+        if not flag:
+            return
+        x,y = flag[0]-60, flag[1]+44
+        if not near_target(image,(x,y),22):
+            return
+        left = game_sample("research_accel")[:,:20]
+        hit = match_icon(image[y-20:y+21,x-21:x+6],left,.65,(1,))
+        if (hit and abs(hit[0]-13)<=1 and abs(hit[1]-20)<=1
+                and all(reader.read(image,(x-81,y-197,105,40),s) == "太学院" and
+                        reader.read(image,(x+29,y-31,71,31),s) == "研究" for s in (3,4))):
+            return x,y
 
 
 def idle_academy(reader, image):
@@ -80,17 +96,22 @@ def read_panel(task, *, from_report=False):
     image = task.frame()
     if from_report:
         previous = None
-        for attempt in range(5):
+        for attempt in range(7):
             point = academy_accel(task.reader, image)
             if point and point == previous:
                 task.log("科研 · 已定位太学院，打开加速面板")
                 task.click(point, 1.5)
                 image = task.frame()
                 break
-            if not point and panel_close(task.reader.labels(image), image):
-                break
+            if not point:
+                labels = task.reader.labels(image)
+                if panel_close(labels, image):
+                    break
+                # Give a delayed radial menu two more frames, never another tap.
+                if attempt == 4 and not any(t == "太学院" or t == "加速" for t,_,_ in labels):
+                    break
             previous = point
-            if attempt < 4:
+            if attempt < 6:
                 if task.stop.wait(.25):
                     raise InterruptedError
                 image = task.frame()
@@ -205,6 +226,9 @@ def accelerate(task, daily, key):
         image = task.frame()
     if not report_map(image):
         if not task.recover_map:
+            if entry is None and not close:
+                from frame_diagnostics import failure
+                failure(task.log, "科研", image, "未核实加速面板或返回地图，不追加操作")
             raise ReportRetry("科研 · 等待返回地图后核对任务")
         task.recover_map(wait_queue=False)
     return entry

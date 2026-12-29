@@ -117,6 +117,44 @@ class Alliance(unittest.TestCase):
             return self.d.last
         self.d.tap = tap
 
+    def top_gift(self, numbered=True):
+        im = presents(0, [], buttons=False)
+        im[84:99, 29:95] = (40, 192, 250)
+        im[103:131, 30:95] = (10, 30, 200)
+        if numbered:
+            mark(im, 102, 81)
+        return im
+
+    def test_top_gift_is_independent_of_daily_limit_and_tab_counts(self):
+        reward = canvas(("rewards", 238, 170), ("continue", 238, 803))
+        self.replay(self.top_gift(), reward, self.top_gift(False))
+        a.gifts(self.d)
+        self.assertEqual(self.clicks, [(64, 110), (238, 803)])
+
+    def test_top_gift_requires_number_chest_and_stable_page(self):
+        dot = self.top_gift(False)
+        cv2.circle(dot, (102, 81), 8, (0, 0, 224), -1)
+        missing = self.top_gift()
+        missing[103:131, 30:95] = 0
+        for first in (dot, missing, self.top_gift(False), menu()):
+            self.replay(first)
+            a.gifts(self.d)
+        self.replay(self.top_gift())
+        self.d.frame = lambda delay=0: self.top_gift(False)
+        a.gifts(self.d)
+        self.assertEqual(self.clicks, [])
+
+    def test_top_gift_disabled_or_unverified_does_not_repeat(self):
+        self.replay(self.top_gift())
+        with rule_session(replace(current_rules(), alliance_top_chest=False)):
+            a.gifts(self.d)
+        self.assertEqual(self.clicks, [])
+        for after in (self.top_gift(), screen(("cross", 440, 210))):
+            self.clicks.clear()
+            self.replay(self.top_gift(), after)
+            a.gifts(self.d)
+            self.assertEqual(self.clicks, [(64, 110)])
+
     def test_gift_page_without_static_key_prioritizes_green_batch(self):
         im = screen(("gift_page",238,24),("gift_tab",121,215))
         self.assertTrue(a.page(im,"gift"))

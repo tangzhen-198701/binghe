@@ -1,10 +1,20 @@
+import sys
 import unittest
 from pathlib import Path
+from queue import Queue
 from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+from gameplay import current_rules
+from rogue import ReportView
+from round_audit import RoundEvents
 from runner import Rules, cycle
+
+
+def setUpModule():
+    device = Path(__file__).resolve().parents[2] / "device"
+    unittest.enterModuleContext(patch.object(sys, "path", [str(device), *sys.path]))
 
 
 class RogueTest(unittest.TestCase):
@@ -50,6 +60,35 @@ class RogueTest(unittest.TestCase):
     def test_preview(self):
         self.assertFalse(self.replay(dry=True))
         self.phone.click.assert_not_called()
+
+    def test_recovered_capture_timeout_does_not_mark_dispatch_as_failed(self):
+        from browser_connection import CaptureTimeout
+        events = RoundEvents(Queue())
+        self.phone.mode = "background"
+        wait = "网页截图超时，等待页面就绪"
+        self.phone.screen.side_effect = [CaptureTimeout(wait), np.zeros((846, 476, 3), np.uint8)]
+        with events.capture("普通", [("任务奏报", ())], current_rules()) as report:
+            events.put(("任务奏报", "执行中"))
+            events.put("流寇 · 已确认空闲队列（已用 2/4）")
+            ReportView(self.phone, self.stop, events.put).frame()
+            events.put("流寇 · 已提交出征，后续按当前任务进度和空闲队列继续")
+        self.assertTrue(any(wait in message for _, _, message in report.raw))
+        state, reason = next((s, r) for _, name, s, r in report.rows() if name == "流寇")
+        self.assertEqual(state, "已尝试，未确认")
+        self.assertIn("已提交出征", reason)
+
+    def test_unrecovered_capture_timeout_still_fails_report(self):
+        from browser_connection import CaptureTimeout
+        events = RoundEvents(Queue())
+        self.phone.mode = "background"
+        self.phone.screen.side_effect = CaptureTimeout("网页截图超时，等待页面就绪")
+        with self.assertRaises(CaptureTimeout), events.capture("普通", [("任务奏报", ())], current_rules()) as report:
+            events.put(("任务奏报", "执行中"))
+            events.put("流寇 · 已确认空闲队列（已用 2/4）")
+            ReportView(self.phone, self.stop, events.put).frame()
+        state, reason = next((s, r) for _, name, s, r in report.rows() if name == "流寇")
+        self.assertEqual(state, "尝试失败")
+        self.assertIn("本组执行失败", reason)
 
     def test_soft_formation_labels_reject_occlusion_and_dimmed_panels(self):
         from rogue import resampled_formation_label

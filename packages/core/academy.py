@@ -34,7 +34,10 @@ def research_row(reader, im):
                for box in ((56, y-24, 118, 26), (82, y-19, 72, 21))
                for scale in (3, 4, 5)):
         return
-    if _training_timer(reader, im, y):
+    # Long-running research adds a day prefix over the green progress bar.
+    if _training_timer(reader, im, y) or re.fullmatch(
+            r"[1-9]\d?天(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d",
+            reader.read(im, (62,y-3,106,25),4,210)):
         return "研究中", None
     point = _find(im, "shortcut", (173, y-23, 229, y+22), .73)
     if point and abs(point[1]-y) <= 5 and (
@@ -344,7 +347,8 @@ def outcome(im):
 
 
 def request_help(task, state):
-    if state[2]:
+    from home_actions import claim_research_help
+    if state[2] and claim_research_help(state[2]):
         task.click(state[2], 1)
     def sent(im):
         if tree(im):

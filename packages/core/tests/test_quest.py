@@ -1030,8 +1030,11 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_covered_cost_does_not_trigger_reinforcements(self):
         self.hit.side_effect = lambda im, n, x, *args: (n,x) != (31,195)
-        with self.assertRaisesRegex(RuntimeError, "未确认出征消耗"):
+        with patch("frame_diagnostics.failure") as failure, self.assertRaisesRegex(RuntimeError, "未确认出征消耗"):
             self.run_hunt(["0/3"]*4, [Quest(17, 0, 1)])
+        failure.assert_called_once()
+        self.assertIs(failure.call_args.args[2], self.frame.return_value)
+        self.assertIn("按钮", failure.call_args.args[3])
         self.assertNotIn(("tap",86,638), self.events)
         self.assertNotIn(("tap",412,401), self.events)
         self.rules.reserve.assert_not_called()

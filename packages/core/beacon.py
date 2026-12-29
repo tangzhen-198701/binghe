@@ -439,7 +439,7 @@ def board_stamina(reader, image):
     if not re.fullmatch(pattern, raw):
         return None
     # 315 can become 3巧 after thresholding. Never overrule conflicting numbers.
-    if re.fullmatch(r"[0-9]*[\u4e00-\u9fff]+[0-9]*/200", other):
+    if other == "/200" or re.fullmatch(r"[0-9]*[\u4e00-\u9fff]+[0-9]*/200", other):
         other = reader.read(image, box, 5)
     if raw != other:
         return None

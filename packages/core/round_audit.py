@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime
 import re
 
-from gameplay import daily_selection, ALLIANCE_OPTIONS, QUEUE_OPTIONS, MARCH_POLL, CAMPAIGN_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, TASK_OPTIONS, BEACON_MISSIONS
+from gameplay import daily_selection, ALLIANCE_OPTIONS, QUEUE_OPTIONS, MARCH_POLL, CAMPAIGN_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, WORK_POLL, TASK_OPTIONS, BEACON_MISSIONS
 from daily import NewDay
 
 
@@ -12,11 +12,12 @@ def inventory(plan, policy, poll=None):
     if poll is not None:
         items = poll["items"]
         switches = {"领兵续训": policy.train_troops, "捐助同盟科技": policy.alliance_donation_limit,
+                    WORK_POLL: policy.resident_work,
                     "居民献礼": policy.home_gift, "支援同盟互助": policy.home_help,
                     HEAL_POLL: policy.free_healing, MAIL_POLL: policy.mail_claim, NOBILITY_POLL: policy.nobility_claim, MENGHUO_POLL: policy.menghuo_poll, MARCH_POLL: policy.march_gift, RECRUIT_POLL: "招募" in policy.main_objectives}
         if "居民献礼" in items:
             yield "轮询任务", "居民事件", "" if "居民事件" in policy.main_objectives else "玩法规则未启用"
-        for name in (*ALLIANCE_OPTIONS, *QUEUE_OPTIONS, MARCH_POLL, CAMPAIGN_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL):
+        for name in (*ALLIANCE_OPTIONS, *QUEUE_OPTIONS, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, NOBILITY_POLL, *policy.poll_finish_order):
             reason = ""
             if name in ALLIANCE_OPTIONS and not poll.get("alliance"):
                 reason = "同盟任务未勾选"
@@ -125,8 +126,10 @@ def verdict(lines):
             state = "仅检查"
         elif "无法核对，按设置直接开始战斗" in line:
             state = "已尝试，未确认"
-        elif line.startswith("未执行 · "):
+        elif line.startswith("未执行 · ") or line in ("升级 · 培养顺序 未启用，保留资源","升星 · 培养顺序 未启用，保留资源"):
             state = "未尝试"
+        elif re.fullmatch("建造 · 已确认[一-龥]{2,8}升级中",line):
+            state = "有成功记录"
         elif line == "本轮主线检查结束，未识别到流寇任务":
             state = "仅检查"
         elif line.startswith("训兵 · 优先领取") or "未显示已完成" in line or "点击领取已完成" in line or ("未完成" in line and "进入" in line):
@@ -176,6 +179,7 @@ def verdict(lines):
                             or m.endswith("本轮已尝试，跳过重复前往")
                             or m == "演武场 · 剩余 0 次，今日免费切磋已用完"
                             or m == "商队 · 今日贸易次数已用完"
+                            or m == "个人宝藏 · 次数已用完"
                             or m == "居民献礼 · 暂无可核实的新礼盒"
                             or m == "居民事件 · 已检查城内，暂无可核实的黄色感叹号"
                             or (m.startswith("信函领取 · ") and m.endswith("按钮置灰，暂无可确认奖励"))
@@ -221,6 +225,10 @@ class Round:
             return
         # Observations are part of the exported timeline, never proof of execution.
         if message.startswith("扫描明细 · "):
+            return
+        if message.startswith("同盟互助 · 点击一次"):
+            # The HUD shortcut can fire during an unrelated objective.
+            self.timeline.append((stamp, group, "支援同盟互助", message))
             return
         if message == "已请求停止桌面任务和流寇自动模式":
             return

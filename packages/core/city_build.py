@@ -5,7 +5,7 @@ import numpy as np
 
 from beacon import locate
 from construction import (_back, _close_sheet, _drawer_top, _stable, _submit,
-                          idle_build, recommended, upgrade_panel)
+                          idle_build, occupied_slots, recommended, upgrade_panel)
 from quest import ReportRetry
 from report_build import menu
 from town_queue import _collapse, queue_map
@@ -50,12 +50,16 @@ def radial(reader, im, target):
             return point
 
 
+class CityViewChanged(ReportRetry):
+    """Map navigation interrupted before selecting a building."""
+
+
 def move(task, phone, direction):
     if task.stop.is_set():
         raise InterruptedError
     im = task.frame()
     if queue_map(im) != "城内" or _collapse(im):
-        raise ReportRetry("建造 · 城内地图已变化，停止查找")
+        raise CityViewChanged("建造 · 城内地图已变化，停止查找")
     phone.request("cityView", direction=direction)
     if task.stop.wait(.85):
         raise InterruptedError
@@ -183,12 +187,43 @@ def building_action(reader, im, name):
         return "升级", point
 
 
-def run_build(task, phone, db, order, refill, *, page=None):
+def build_recommendation(reader, im):
+    from construction import housing_guide
+    from report_build import furnace_detail, progress
+    if furnace := furnace_detail(reader,im):
+        return furnace.identity, furnace.button
+    if direct := recommended(reader, im):
+        return direct
+    # A moving hand may hide the arrow on a residential furniture panel.
+    # Reuse the report's full progress check, never the furniture button.
+    guide = housing_guide(reader, im)
+    if not guide:
+        return
+    identity, tip_y = guide
+    bar = progress(reader, im, identity[0]+"等级")
+    if (bar and bar.ready and bar.identity == identity and
+            abs(bar.button[1]-tip_y) <= 16 and abs(bar.button[0]-409) <= 12):
+        return identity, (409,bar.button[1])
+
+
+def run_build(task, phone, db, order, refill, *, page=None, retry_search=True):
+    from frame_diagnostics import failure
+
+    def idle_row(image):
+        return idle_build(image,task.reader)
+
     if page is None:
         page = _drawer_top(task, phone)
-    if page is None or not idle_build(page) or not (point := _stable(task, idle_build, 3)):
-        task.log("建造 · 没有已确认的空闲建造队列")
+    if page is None:
+        failure(task.log,"建造",task.last_image,"未核实伸缩栏建造队列标题，暂缓")
         return
+    if not (point := _stable(task, idle_row, 3)):
+        if occupied := occupied_slots(task.reader,task.last_image):
+            task.log(f"建造 · 暂无空闲队列，依次为{occupied}")
+        else:
+            failure(task.log,"建造",task.last_image,"未核实建造队列状态，暂缓")
+        return
+    task.log(f"建造 · 已核实空闲建造队列，按保存顺序查找：{'、'.join(order)}")
     busy = {category(m[1]) for t,x,y in task.reader.labels(page)
             if x < 215 and y < point[1]+90 and (m := re.fullmatch(r"([一-龥]{2,6})升级中", t))}
     order = tuple(label for label in order if label not in busy or label == "居民房")
@@ -197,7 +232,7 @@ def run_build(task, phone, db, order, refill, *, page=None):
     task.click(point, 2.5)
 
     def read_guide(im):
-        return recommended(task.reader, im)
+        return build_recommendation(task.reader, im)
 
     guided = _stable(task, read_guide, 3)
     original = guided[0][0] if guided else None
@@ -211,18 +246,36 @@ def run_build(task, phone, db, order, refill, *, page=None):
         if guided:
             name = guided[0][0]
         else:
+            unrecognized = None
             if queue_map(task.frame()) != "城内":
+                # The sweep ends on a plain map without the original guide.
+                # Keep the panel only until we know whether fallback succeeded.
+                unrecognized = task.last_image
                 _back(task)
             priority = order[:order.index(fallback)] if fallback in order else order
-            name = find_building(task, phone, priority) if priority else None
+            try:
+                name = find_building(task, phone, priority) if priority else None
+            except CityViewChanged:
+                # Only navigation can be replayed. Never retry an upgrade or refill.
+                failure(task.log,"建造",task.last_image,"查找建筑时离开城内地图")
+                if not retry_search or not task.recover_map or task.stop.is_set():
+                    raise
+                task.recover_map()
+                if queue_map(task.frame()) != "城内":
+                    raise
+                task.log("建造 · 已回城，重新核实空位并按原优先级查找一次")
+                return run_build(task,phone,db,order,refill,retry_search=False)
             if not name and fallback in order:
                 page = _drawer_top(task, phone)
-                if page is None or not (point := _stable(task, idle_build, 3)):
+                if page is None or not (point := _stable(task, idle_row, 3)):
                     return
                 task.click(point, 2.5)
                 name = original
             if not name:
-                task.log("建造 · 未核实可选建筑")
+                if unrecognized is not None:
+                    failure(task.log,"建造",unrecognized,"未核实推荐面板，城内查找后仍未核实可选建筑")
+                else:
+                    failure(task.log,"建造",task.last_image,"未核实可选建筑")
                 return
             guided = _stable(task, read_guide, 3)
         if guided:
@@ -235,7 +288,7 @@ def run_build(task, phone, db, order, refill, *, page=None):
         if not action:
             if upgrade_panel(task.reader, task.frame()):
                 break
-            task.log(f"建造 · 未核实{name}升级菜单，跳过")
+            failure(task.log,"建造",task.last_image,f"未核实{name}升级菜单，跳过")
             return
         if action[0] == "升级":
             task.click(action[1], 1.2)

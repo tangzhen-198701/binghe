@@ -64,6 +64,20 @@ def _claim(im,lines,name):
             return x,y
 
 
+def _awaiting_captain(reader, im, lines):
+    # Empty seats can have visible plus signs before a captain is assigned.
+    if not _tab(lines,"同盟商队"):
+        return False
+    def unassigned(scale):
+        return reader.read(im,(190,98,95,37),scale) in ("暂未配置","暫未配置")
+    if not unassigned(4):
+        return False
+    if unassigned(3):
+        return True
+    return (any(t == "等待盟主或四阶分配队长" and 300<=x<=445 and 50<=y<=85 for t,x,y in lines)
+            and unassigned(5))
+
+
 def _visit(d, name, valid):
     kind = name + "领取"
     if d.has_pending(kind):
@@ -98,9 +112,12 @@ def _visit(d, name, valid):
             if point:
                 break
     if not point:
-        if (name == "同盟商队" and _tab(lines,name)
-                and all(d.reader.read(d.last,(190,98,95,37),s) in ("暂未配置","暫未配置") for s in (3,4))):
-            d.report("同盟商队 · 暂未配置，暂无免费奖励")
+        if name == "同盟商队" and _awaiting_captain(d.reader,d.last,lines):
+            fresh = d.frame(.4)
+            if _awaiting_captain(d.reader,fresh,read(fresh)):
+                d.report("同盟商队 · 暂未配置，等待盟主或四阶分配队长，暂无免费奖励，不赠礼")
+            else:
+                d.report("同盟商队 · 队长配置变化，跳过本次报名")
             return
         if name == "同盟商队" and lines and current_rules().alliance_cart_board:
             from alliance_board import board
@@ -164,15 +181,22 @@ def leave_treasure_board(d):
 
 def prepare_start(d):
     """Leave known panels before the first task, including an interrupted search."""
+    from startup_prompts import StartupPrompts
+    prompts = StartupPrompts(d)
+    _prepare_start(d, prompts)
+    return prompts
+
+
+def _prepare_start(d, prompts):
     from alliance_daily import leave_alliance
     from quest import ReportRetry, dismiss_search, search_button
     from treasure import panel
-    wait_ready(d.browser, d.frame, lambda im: True, d.stop, d.log)
+    wait_ready(d.browser, prompts.capture, lambda im: True, d.stop, d.log)
     # The first capture may be a transition. Never make a single missed OCR
     # result hand an open dispatch sheet over to the daily map-only wait.
-    for attempt in range(5):
+    for attempt in range(12 if prompts.policy.startup_prompts else 5):
         if attempt:
-            d.frame(.45)
+            prompts.capture(.6)
         if (point := search_button(d.last)) and 610 <= point[1] <= 668 and 218 <= point[0] <= 256:
             current = search_button(d.frame(.35))
             if not current or max(abs(a-b) for a,b in zip(point,current)) > 3:
@@ -200,7 +224,13 @@ def prepare_start(d):
             wait_for(d, lambda im: queue_map(im) or panel(d.reader, im),
                      "寻宝 · 等待派将页返回地图或藏宝阁")
             break
-        if queue_map(d.last) or welcome(d.last) or gift_result(d.last):
+        if queue_map(d.last):
+            # The first map can precede the sign-in notice. Recheck before
+            # the optional hero scan gets ownership of the game.
+            if not prompts.policy.startup_prompts or queue_map(prompts.capture(.45)):
+                return
+            continue
+        if welcome(d.last) or gift_result(d.last):
             return
         if leave_alliance(d):
             d.report("同盟 · 已退出上次的同盟页面，按执行顺序开始")
@@ -209,6 +239,8 @@ def prepare_start(d):
             break
     else:
         # Let the first task handle its own special screens, e.g. arena results.
+        if prompts.policy.startup_prompts:
+            failure(d.report, "入场提示", d.last, "未确认启动地图或已知面板，保留画面交给首项核实")
         return
     if not queue_map(d.last):
         leave_treasure_board(d)

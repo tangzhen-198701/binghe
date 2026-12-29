@@ -58,6 +58,10 @@ def single_gift(reader, im, lines, y):
         return False
     # Inventory on the gift icon, separate from the quantity field.
     reads = [reader.read(im,(228,y-275,50,35),s) for s in (3,4,5)]
+    if not any(reads):
+        # The small white inventory digits can disappear against a gold icon.
+        # Only retry blank reads, never replace a conflicting or zero count.
+        reads = [reader.read(im,(228,y-275,50,35),s) for s in (6,7)]
     values = [v for v in reads if re.fullmatch(r"[0-9]{1,5}",v)]
     return len(values)>=2 and len(set(values))==1 and bool(re.fullmatch(r"[1-9][0-9]{0,4}",values[0]))
 
@@ -222,12 +226,27 @@ def hold_result(d, lines):
     raise ManualDecision(reason)
 
 
+def _refresh_screen(im, lines):
+    # The two columns of carts between signups have no cargo rows to scroll.
+    return (any(t == "同盟商队" and abs(x-238)<45 and y<48 for t,x,y in lines)
+            and any(t == "后刷新商队" and 90<=x<=185 and 603<=y<=637 for t,x,y in lines)
+            and not wagons(im))
+
+
 def board(d, lines):
     if d.count(KIND):
         d.report(KIND, "· 上次结果待核实，不重复赠礼" if d.has_pending(KIND) else "· 今日已上车")
         return
     if not list_ready(d,lines):
         d.report(KIND,"· 未确认同盟页，跳过")
+        return
+    if _refresh_screen(d.last, lines):
+        fresh = d.frame(.4)
+        labels = d.reader.labels(fresh)
+        if list_ready(d,labels) and _refresh_screen(fresh,labels):
+            d.report(KIND,"· 商队等待刷新，暂无报名加号，不赠礼")
+        else:
+            d.report(KIND,"· 商队刷新页面变化，跳过")
         return
     point = choose_wagon(d)
     if not point:

@@ -8,7 +8,7 @@ import numpy as np
 import academy
 import city_build
 import polling
-from gameplay import BUILDING_ORDER, CAMPAIGN_POLL, MARCH_POLL, QUEUE_OPTIONS, current_rules
+from gameplay import BUILDING_ORDER, CAMPAIGN_POLL, HEAL_POLL, MAIL_POLL, MARCH_POLL, QUEUE_OPTIONS, WORK_POLL, current_rules
 from runner import PollTimer, run_task_plan
 
 
@@ -73,6 +73,31 @@ class Timing(unittest.TestCase):
 
 
 class QueueChecks(unittest.TestCase):
+    def test_priority_search_recovers_once_only_after_rechecking_free_slot(self):
+        from quest import ReportRetry
+        task = Mock(stop=threading.Event())
+        task.reader.labels.return_value = []
+        phone = Mock()
+        order = ("火炉","步兵营","居民房")
+        with patch("city_build.idle_build",return_value=(203,221)) as slot, \
+             patch("city_build._drawer_top",return_value=True) as drawer, \
+             patch("city_build.build_recommendation",return_value=(("民居庚",19),(409,356))), \
+             patch("city_build.queue_map",return_value="城内"), \
+             patch("city_build.find_building",side_effect=city_build.CityViewChanged("地图变化")) as find, \
+             patch("frame_diagnostics.failure"),patch("city_build._submit") as submit:
+            with self.assertRaises(ReportRetry):
+                city_build.run_build(task,phone,None,order,True)
+            self.assertEqual(find.call_count,2)
+            self.assertEqual(drawer.call_count,2)
+            task.recover_map.assert_called_once()
+            self.assertEqual(find.call_args.args[2],order[:2])
+            slot.reset_mock()
+            slot.side_effect = [(203,221)]*2 + [None]*3
+            with patch("city_build.occupied_slots",return_value="00:01:02、点击解锁"):
+                city_build.run_build(task,phone,None,order,True)
+            self.assertEqual(find.call_count,3)
+            submit.assert_not_called()
+
     def test_research_menu_failure_preserves_last_frame_without_resubmitting(self):
         task = Mock()
         task.stop.wait.return_value = False
@@ -112,6 +137,9 @@ class QueueChecks(unittest.TestCase):
             self.assertIsNone(academy.research_row(reader,None))
             reader.read.side_effect = lambda im,b,*a: "研究队列" if b[1]==343 else "01:00:00"
             self.assertEqual(academy.research_row(reader,None),("研究中",None))
+            for timer,expected in (("1天11:54:43",("研究中",None)),("1天24:54:43",None),("1天11:54",None)):
+                reader.read.side_effect = lambda im,b,*a: "研究队列" if b[1]==343 else timer
+                self.assertEqual(academy.research_row(reader,None),expected)
 
     def test_claim_intent_does_not_count_as_success(self):
         from round_audit import verdict
@@ -171,6 +199,39 @@ class QueueChecks(unittest.TestCase):
             self.assertIsNone(city_build.building_action(reader,None,"都督府"))
             reader.labels.return_value.pop()
             self.assertIsNone(city_build.building_action(reader,None,"太学院"))
+
+    def test_housing_guide_needs_same_full_building_and_upper_arrow(self):
+        from report_build import Progress
+        reader,im = Mock(),np.zeros((846,476,3),np.uint8)
+        identity = ("民居己",19)
+        with patch("city_build.recommended",return_value=None), \
+             patch("construction.housing_guide",return_value=(identity,345)), \
+             patch("report_build.progress") as bar:
+            for x in (411,412):
+                bar.return_value = Progress(identity,309,True,(x,352))
+                self.assertEqual(city_build.build_recommendation(reader,im),(identity,(409,352)))
+            for bad in (Progress(("民居甲",19),309,True,(411,352)),
+                        Progress(("民居己",20),309,True,(411,352)),
+                        Progress(identity,300,False,(238,656)),
+                        Progress(identity,309,True,(411,469)),None):
+                bar.return_value = bad
+                self.assertIsNone(city_build.build_recommendation(reader,im))
+
+    def test_unreadable_recommendation_captured_before_map_recovery(self):
+        task = Mock()
+        task.reader.labels.return_value = []
+        panel, city = object(), object()
+        task.last_image = panel
+        task.frame.side_effect = lambda: task.last_image
+        with patch("city_build.idle_build",return_value=(202,264)), \
+             patch("city_build._stable",side_effect=[(202,264),None]), \
+             patch("city_build.queue_map",return_value=None), \
+             patch("city_build._back",side_effect=lambda t:setattr(t,"last_image",city)), \
+             patch("city_build.find_building",return_value=None), \
+             patch("frame_diagnostics.failure") as failure:
+            city_build.run_build(task,Mock(),None,("火炉","居民房"),False,page=True)
+        self.assertIs(failure.call_args_list[0].args[2],panel)
+        task.click.assert_called_once_with((202,264),2.5)
 
     def test_lower_recommendation_then_busy_then_normal_upgrade(self):
         from construction import Upgrade
@@ -314,19 +375,37 @@ class QueueChecks(unittest.TestCase):
                 self.assertEqual(d.tap.call_count, clicks)
                 self.assertEqual(train.call_count, visits)
 
+    def test_healing_returns_to_town_after_deferred_campaign(self):
+        d, restore = Mock(), Mock()
+        d.db = sqlite3.connect(":memory:")
+        self.addCleanup(d.db.close)
+        config = dict(items=[HEAL_POLL, CAMPAIGN_POLL, HEAL_POLL], order=BUILDING_ORDER, alliance=False)
+        steps = []
+        restore.side_effect = lambda: steps.append("恢复地图")
+        with patch.multiple(polling, queue_map=lambda *_:"城外", _collapse=lambda *_:None,
+                            welcome=lambda *_:False, gift_result=lambda *_:None, dismiss=Mock(),
+                            run_campaign=Mock(side_effect=polling.Pause("讨伐 · 未确认入口")),
+                            return_to_town=lambda *_:steps.append("进城"),
+                            run_healing=lambda *_:steps.append("治疗")):
+            polling.run_poll(d, config, ":memory:", restore)
+        self.assertEqual(steps, ["恢复地图", "进城", "治疗"])
+
     def test_alliance_build_train_research_and_gift_in_order(self):
         d = Mock()
+        d.db = sqlite3.connect(":memory:")
+        self.addCleanup(d.db.close)
         order = []
-        config = dict(items=["支援同盟互助", *QUEUE_OPTIONS, MARCH_POLL, CAMPAIGN_POLL], order=BUILDING_ORDER, alliance=True,
+        config = dict(items=[HEAL_POLL, "支援同盟互助", *QUEUE_OPTIONS, WORK_POLL, MARCH_POLL, CAMPAIGN_POLL, MAIL_POLL], order=BUILDING_ORDER, alliance=True,
                       home_help=True,home_gift=True,refill=True)
         def note(name):
             return lambda *a:order.append(name)
         with patch("resident.city_events",note("事件")), patch.multiple(polling,run_alliance=note("同盟"), run_build=note("建造"),
                 collect_and_train=note("训练"),run_research=note("研究"),home_shortcuts=note("献礼"),
+                run_healing=note("治疗"), run_mail=note("信函"), run_resident_work=note("补位"),
                 march_rewards=note("行军"), run_campaign=note("讨伐"), training_page=lambda *_:True,queue_map=lambda *_:"城内", _collapse=lambda *_:None,
                 return_to_town=Mock(), welcome=lambda *_:False,gift_result=lambda *_:None,dismiss=Mock()):
             polling.run_poll(d,config,":memory:",Mock())
-            self.assertEqual(order,["同盟","建造","训练","研究","事件","献礼","行军","讨伐"])
+            self.assertEqual(order,["同盟","建造","训练","研究","事件","献礼","行军","信函","讨伐","补位","治疗"])
             order.clear()
             polling.run_poll(d,dict(config,items=["居民献礼"],alliance=False),":memory:",Mock())
             self.assertEqual(order,["事件","献礼"])

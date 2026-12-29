@@ -1,6 +1,6 @@
 """Decode and migrate task selections without importing Tk."""
-from gameplay import (ALLIANCE_OPTIONS, CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL,
-                      QUEUE_OPTIONS, TASK_OPTIONS, DAILY_ITEMS, building_order)
+from gameplay import (ALLIANCE_OPTIONS, CAMPAIGN_POLL, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, POLL_FINISH_ORDER,
+                      QUEUE_OPTIONS, WORK_POLL, TASK_OPTIONS, DAILY_ITEMS, building_order)
 
 
 def plan_rows(saved, default_order):
@@ -24,7 +24,7 @@ def plan_rows(saved, default_order):
     return rows
 
 
-MAP_OPTIONS = (*QUEUE_OPTIONS, MARCH_POLL, CAMPAIGN_POLL, RECRUIT_POLL, MENGHUO_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL)
+MAP_OPTIONS = (*QUEUE_OPTIONS, MARCH_POLL, RECRUIT_POLL, MENGHUO_POLL, NOBILITY_POLL, *POLL_FINISH_ORDER)
 
 
 def poll_options(saved, legacy, order):
@@ -34,12 +34,16 @@ def poll_options(saved, legacy, order):
         old = daily.get("alliance_configured") or set(items).intersection(ALLIANCE_OPTIONS)
         selected = [k for k in ALLIANCE_OPTIONS if not old or k in items]
         return dict(enabled=True, expanded=True, alliance=daily.get("enabled", True),
-                    alliance_open=True, items=[*selected, *(k for k in MAP_OPTIONS if k not in (MAIL_POLL, NOBILITY_POLL))], order=list(order))
+                    alliance_open=True, items=[*selected, *(k for k in MAP_OPTIONS if k != MAIL_POLL)], order=list(order))
     if (not isinstance(saved, dict) or not isinstance(saved.get("items"), list)
             or any(type(saved.get(k)) is not bool for k in ("enabled","expanded","alliance","alliance_open"))
             or any(x not in ALLIANCE_OPTIONS + MAP_OPTIONS for x in saved["items"])):
         raise ValueError("轮询任务配置有误，请检查 profiles/tasks.json")
     items = list(saved["items"])
+    if "work_configured" not in saved and WORK_POLL not in items:
+        items.append(WORK_POLL)
+    if "nobility_configured" not in saved and NOBILITY_POLL not in items:
+        items.append(NOBILITY_POLL)
     if "healing_configured" not in saved and HEAL_POLL not in items:
         items.append(HEAL_POLL)
     if "menghuo_configured" not in saved and MENGHUO_POLL not in items:

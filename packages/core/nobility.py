@@ -65,24 +65,55 @@ class Detail:
     back: tuple
 
 
+def badged_chest(im, plus):
+    # The chest with a hanging gold lock has a shorter front panel. Require
+    # its lid and the red badge at the same position relative to the body.
+    from quest import game_sample
+    from visual_controls import match
+    px,py = plus
+    tile = cv2.resize(game_sample("nobility_chest"), (51,29))
+    body = match(im, tile, (px+54,py-22,px+119,py+22), .75)
+    if not body:
+        return
+    x,y = body.center
+    lid = match(im, tile[:10,4:-4], (x-25,y-18,x+26,y), .90)
+    if not lid or abs(lid.center[0]-x) > 2 or abs(lid.center[1]-(y-9)) > 2:
+        return
+    red = cv2.inRange(im[y-29:y-7,x+17:x+39], (0,0,160), (85,85,255))
+    for _,_,w,h,area in cv2.connectedComponentsWithStats(red)[2][1:]:
+        if 12 <= w <= 17 and 12 <= h <= 17 and 100 <= area <= 210:
+            return body.center
+
+
 def detail(im):
     if not icon(im, "title", (170, 0, 305, 110)):
         return
     level = icon(im, "level", (85, 42, 260, 200))
     plus = icon(im, "plus", (285, 110, 375, 270))
+    if level and not plus:
+        # The red inventory dot is optional. Match the white cross and its
+        # blue background without the outer border that contains the dot.
+        from quest import game_sample
+        from visual_controls import match
+        core = game_sample("nobility_plus")[4:-4,4:-4]
+        found = match(im, core, (306, level[1]+55, 362, level[1]+99), .94)
+        if found:
+            plus = found.center
     back = locate(im, "back", (0, len(im)-90, 142, len(im)))
     if not (level and plus and back and 55 < plus[1]-level[1] < 99):
         return
     y = plus[1]
     chest = icon(im, "chest", (373, y-34, 470, y+32), .74)
+    if not chest:
+        chest = badged_chest(im, plus)
     if chest and abs(chest[1]-y) < 10:
         return Detail(plus, chest, back)
 
 
-def glyphs(mask, height):
+def glyphs(mask, height, scale=1):
     parts = sorted(cv2.connectedComponentsWithStats(mask.astype(np.uint8))[2][1:].tolist())
     return [(x, _digit(mask[y:y+h,x:x+w].astype(np.uint8)*255))
-            for x,y,w,h,_ in parts if height <= h <= 18 and 2 <= w <= 15]
+            for x,y,w,h,_ in parts if height*scale <= h <= 18*scale and 2*scale <= w <= 15*scale]
 
 
 def number(parts):
@@ -91,11 +122,13 @@ def number(parts):
 
 
 def progress(im, y, upgrade=False):
-    band = im[y-10:y+11, 128:350 if upgrade else 300]
+    # Use the original strokes for the detail log. Keep the card submission
+    # checks on the calibrated red/white upgrade panel.
+    band = im[y-10:y+11,128:350] if upgrade else text_pixels(im,(128,y-10,172,21))
     mask = band.min(2) > 155
     if upgrade:
         mask |= (band[:,:,2] > 155) & (band[:,:,:2].max(2) < 120)
-    parts = glyphs(mask, 8)
+    parts = glyphs(mask, 8, len(band)/21)
     # A single non-digit separates the current and target XP fields.
     for i, (_, n) in enumerate(parts):
         if n is None and 0 < i < len(parts)-1:
@@ -234,7 +267,10 @@ def gift_prompt(reader, im):
 def read_clock(d, page):
     start = time.monotonic()
     first = timer(d.reader, d.last, page)
-    if detail(d.frame(.35)) != page:
+    fresh = d.frame(.35)
+    if detail(fresh) != page:
+        from frame_diagnostics import failure
+        failure(d.report, NOBILITY_POLL, fresh, "详情页不稳定，停止核对礼盒")
         raise Pause("爵位经验领取 · 详情页不稳定")
     second = timer(d.reader, d.last, page)
     if first is not None and second is not None and 0 <= first-second <= math.ceil(time.monotonic()-start):
@@ -297,7 +333,15 @@ def run_nobility(d):
     log(d, "点击权字入口")
     d.tap(*point, 1)
     page = stable(d, detail)
-    check(page, "爵位经验领取 · 未确认爵位详情页")
+    for _ in range(4):
+        if page:
+            break
+        d.frame(.5)
+        page = stable(d, detail)
+    if not page:
+        from frame_diagnostics import failure
+        failure(d.report, NOBILITY_POLL, d.last, "未确认爵位详情页，保留现场，不重复点击入口")
+        raise Pause("爵位经验领取 · 未确认爵位详情页")
     y = page.plus[1]
     level = d.reader.read(d.last, (123,y-94,119,31), 3)
     value = progress(d.last, y)

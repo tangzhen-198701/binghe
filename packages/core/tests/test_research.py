@@ -54,6 +54,15 @@ class PanelTests(TestCase):
         self.enterContext(patch("research.building_icon",return_value=(445,129)))
         self.enterContext(patch("research.report_map",return_value=True))
 
+    def test_delayed_academy_still_needs_two_consistent_observations(self):
+        self.task.reader.labels.return_value = [("太学院",238,320),("加速",273,545)]
+        for second in (None,(274,505),(273,505)):
+            with patch("research.academy_accel",side_effect=[None]*5+[(273,505),second]):
+                self.assertIsNone(read_panel(self.task,from_report=True))
+            self.assertEqual(self.task.click.call_count,int(second == (273,505)))
+            self.task.click.reset_mock()
+        self.daily.record.assert_not_called()
+
     def test_idle_academy_only_dismisses_menu(self):
         self.task.reader.labels.return_value = []
         self.task.reader.read.side_effect = lambda im,b,s: {310:"太学院",496:"·详情" if s==4 else "",528:"升级"}.get(b[1],"")
@@ -90,6 +99,28 @@ class PanelTests(TestCase):
         self.assertEqual(academy_accel(self.task.reader,self.image),(273,505))
         self.task.reader.read.side_effect = lambda *a: "火炉"
         self.assertIsNone(academy_accel(self.task.reader,self.image))
+
+    def test_hand_over_right_chevron_requires_flag_title_and_left_chevron(self):
+        from quest import game_sample
+        from research import academy_accel
+        self.image[489:522,255:275] = game_sample("research_accel")[:,:20]
+        self.image[438:485,312:355] = game_sample("academy_research_flag")
+        labels = {308:"太学院",474:"研究"}
+        self.task.reader.read.side_effect = lambda im,b,s: labels.get(b[1],"")
+        def read():
+            return academy_accel(self.task.reader,self.image)
+        with patch("task_guides.near_target",return_value=False) as guide:
+            self.assertIsNone(read())
+            guide.return_value = True
+            self.assertEqual(read(),(273,505))
+            labels[308] = "火炉"
+            self.assertIsNone(read())
+            labels[308] = "太学院"
+            labels[474] = "升级"
+            self.assertIsNone(read())
+            labels[474] = "研究"
+            self.image[489:522,255:275] = 0
+            self.assertIsNone(read())
 
     def test_accel_label_with_guide_punctuation_still_requires_academy(self):
         from quest import game_sample

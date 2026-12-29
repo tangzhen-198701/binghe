@@ -410,16 +410,22 @@ def _assign(d, kind):
         d.tap(*point)
 
 
-def _reopen_personal(d):
-    # Some builds return to the world after dispatch instead of the treasure list.
+def _reopen(d, name):
+    # The world can remain visible after 前往, even without a dispatch.
     from extra_tasks import treasure_entry
+    from town_queue import queue_map
+    location = queue_map(d.last)
     point = treasure_entry(d.last)
-    if not point or sheet_back(d.reader, d.last) or treasure_entry(d.frame(.45)) != point:
+    if not location or not point or sheet_back(d.reader, d.last):
         return False
+    fresh = d.frame(.45)
+    if queue_map(fresh) != location or sheet_back(d.reader, fresh) or treasure_entry(fresh) != point:
+        return False
+    d.report(f"{name} · 已回到地图，重新打开藏宝阁核对标签，不重复前往")
     d.tap(*point, 2)
     if wait_for(d,lambda im: panel(d.reader, im)) is None:
         return False
-    return _select(d, PERSONAL)
+    return _select(d, name)
 
 
 def recheck_help(d):
@@ -457,7 +463,7 @@ def recheck_help(d):
 
 
 def visit(d, name):
-    if not _select(d, name):
+    if not _select(d, name) and not (name == ALLY and _reopen(d, name)):
         failure(d.report, name, d.last, "未核实选中标签，跳过")
         return
     policy = current_rules()
@@ -541,7 +547,7 @@ def visit(d, name):
             from extra_tasks import treasure_entry
             wait_for(d,lambda im: panel(d.reader,im) or treasure_entry(im) or reward_continue(im))
         _dismiss(d)
-        if panel(d.reader, d.last) != name and not (action == "前往" and _reopen_personal(d)):
+        if panel(d.reader, d.last) != name and not (action == "前往" and _reopen(d, PERSONAL)):
             d.report(kind, "· 等待核对结果，不重复提交")
             return
         for attempt in range(2):

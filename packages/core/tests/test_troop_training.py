@@ -4,12 +4,13 @@ import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 import construction
 from beacon import sample as beacon_sample
 from main_task import MainTask
-from quest import reference, report_map
+from quest import game_sample, reference, report_map
 from test_construction import supply
 import troop_training as train
 
@@ -37,7 +38,54 @@ def panel(missing=False, selected=True):
     return im
 
 
+def tuntian_panel():
+    """Two lightly coloured portraits followed by three grey locked tiers."""
+    im = panel()
+    im[364:465] = 0
+    for x in (58, 145, 232, 319, 406):
+        cv2.circle(im, (x, 414), 40, (95, 95, 95), -1)
+        cv2.circle(im, (x, 414), 40, (150, 150, 150), 2)
+    for x in (58, 145):
+        im[396:430, x-10:x+10] = (48, 82, 122)
+    for x in (104, 186):
+        for y in (373, 455):
+            im[y-3:y+4, x-3:x+4] = 255
+    two = np.hsplit(game_sample("cart_level_digits"), 10)[2]
+    im[439:457, 136:155] = 0
+    paste(im, cv2.resize(two, (8, 13), interpolation=cv2.INTER_AREA), 145, 449)
+    return im
+
+
 class Training(unittest.TestCase):
+    def test_busy_and_partial_queue_have_distinct_poll_reasons(self):
+        from round_audit import verdict
+        rows = {camp:("训练中",None) for camp in train.CAMPS}
+        task = Mock(reader=self.reader)
+        task.stop.wait.return_value = False
+        task.frame.return_value = self.busy
+        with patch.object(train,"queue_rows",return_value=rows):
+            for expected in ("条件不满足","尝试失败"):
+                train.collect_and_train(task,Mock(),self.db,self.busy)
+                log = task.log.call_args.args[0]
+                self.assertIn("步兵营",log)
+                self.assertEqual(verdict([log])[0],expected)
+                rows.popitem()
+        task.click.assert_not_called()
+        task.frame.assert_called_once()
+
+    def test_partial_busy_drawer_reads_again_without_clicking(self):
+        rows = {camp:("训练中",None) for camp in train.CAMPS}
+        partial = dict(rows)
+        del partial["弓兵营"]
+        task = Mock()
+        task.stop.wait.return_value = False
+        task.frame.return_value = self.busy.copy()
+        with patch.object(train,"queue_rows",side_effect=[partial,rows]):
+            page = train.collect_and_train(task,Mock(),self.db,self.busy)
+        self.assertIs(page,task.frame.return_value)
+        self.assertIn("弓兵营训练中",task.log.call_args.args[0])
+        task.click.assert_not_called()
+
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
@@ -180,6 +228,49 @@ class Training(unittest.TestCase):
             bad = ready.copy()
             bad[y-26:y+26,x-28:x+28] = 0
             self.assertIsNone(train.offer(self.reader,bad,"步兵营"))
+
+    def test_tuntian_requires_matching_camp_and_selected_second_tier(self):
+        ready = tuntian_panel()
+        for camp, title in (("步兵营", "屯田步兵"), ("弓兵营", "屯田弓兵")):
+            with self.subTest(camp=camp):
+                self.reader.read.side_effect = lambda im, box, scale: {
+                    (210,314,99,38): title if scale != 3 else "",
+                    (316,634,74,44): "67",
+                }.get(box, "")
+                self.assertEqual(train.offer(self.reader, ready, camp),
+                                 train.Batch(title, 67, (), (352,709), verified_level=2))
+                for other in train.CAMPS.keys() - {camp}:
+                    self.assertIsNone(train.offer(self.reader, ready, other))
+                for x, y in ((104,373), (145,449), (86,570), (315,731)):
+                    bad = ready.copy()
+                    bad[y-8:y+9, x-8:x+9] = 0
+                    self.assertIsNone(train.offer(self.reader, bad, camp))
+                ambiguous = ready.copy()
+                ambiguous[398:430, 227:237] = (48,82,122)
+                self.assertIsNone(train.offer(self.reader, ambiguous, camp))
+
+    def test_one_tuntian_read_does_not_authorize_training(self):
+        self.reader.read.side_effect = lambda im, box, scale: {
+            (210,314,99,38): "屯田步兵" if scale == 3 else "",
+            (316,634,74,44): "67",
+        }.get(box, "")
+        self.assertIsNone(train.offer(self.reader, tuntian_panel(), "步兵营"))
+
+    def test_tuntian_minimum_uses_verified_badge_even_if_generic_ocr_says_eight(self):
+        self.reader.read.side_effect = lambda im, box, scale: {
+            (210,314,99,38): "屯田步兵", (316,634,74,44): "67",
+        }.get(box, "8" if box[2:] == (28,25) else "")
+        ready = tuntian_panel()
+        task = Mock(reader=self.reader, stop=self.stop)
+        task.frame.side_effect = ready.copy
+        with self.subTest(minimum=2):
+            self.assertIsInstance(train._choose(task, None, "步兵营", 2), train.Batch)
+        for x in (58,145):
+            ready[395:434,x-16:x+16] = (48,82,122)
+        for minimum in (3, 8):
+            with self.subTest(minimum=minimum):
+                self.assertIsNone(train._choose(task, None, "步兵营", minimum))
+        task.click.assert_not_called()
 
     def test_tick_bubble_camp_highest_then_only_timed_training(self):
         taps = self.replay(self.ready,self.bubble,self.city,self.menu,panel(selected=False),
@@ -401,6 +492,19 @@ class Training(unittest.TestCase):
         for invalid in ("3:35:25", "03:65:25", "033525"):
             self.reader.read.return_value = invalid
             self.assertFalse(train._training_timer(self.reader,self.busy,343))
+
+    def test_white_timer_can_only_mark_a_verified_camp_busy(self):
+        # Green almost fills the archer bar. Grayscale loses the middle digits.
+        for text in ("00:23:08","00:08","00:63:08","空闲中","待领取"):
+            self.reader.read.side_effect = lambda im,box,*args: text if im.ndim == 2 else "00a:08"
+            rows = train.queue_rows(self.reader,self.busy)
+            if text == "00:23:08":
+                self.assertEqual(rows,{camp:("训练中",None) for camp in train.CAMPS})
+                covered = self.busy.copy()
+                covered[372:410,5:51] = 0
+                self.assertNotIn("弓兵营",train.queue_rows(self.reader,covered))
+            else:
+                self.assertFalse(rows)
 
     def test_timer_with_misread_colon_is_busy(self):
         self.reader.read.side_effect = lambda im, box, *args: (

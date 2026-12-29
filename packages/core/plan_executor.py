@@ -105,15 +105,17 @@ class TaskExecutor:
             def ready(im):
                 return queue_map(im) or welcome(im)
 
+            from startup_prompts import StartupPrompts
+            capture = StartupPrompts(daily).capture
             try:
-                reload_map(browser,daily.frame,ready,self.stop,self.events.put)
+                reload_map(browser,capture,ready,self.stop,self.events.put)
             except CaptureTimeout:
                 # Never reload in a loop. The run's stop event also carries the
                 # configured deadline. Only a new verified map allows handoff.
                 while not self.stop.wait(10):
                     self.events.put("刷新后仍然截图超时，保留任务，等待画面恢复")
                     try:
-                        wait_ready(browser,daily.frame,ready,self.stop,self.events.put)
+                        wait_ready(browser,capture,ready,self.stop,self.events.put)
                         return
                     except CaptureTimeout:
                         continue
@@ -177,8 +179,9 @@ class TaskExecutor:
         # The march gift is also checked whenever a regular task reaches the map.
         march = bool(poll and policy.march_gift and MARCH_POLL in polling["items"])
         from home_actions import home_session
-        with home_session(), rule_session(replace(policy, home_help=policy.home_help and not (dry or scan),
-                                                   home_gift=False, march_gift=march)):
+        from startup_prompts import startup_session
+        with startup_session(), home_session(), rule_session(replace(
+                policy, home_help=policy.home_help and not (dry or scan), home_gift=False, march_gift=march)):
             self._execute_plan(browser, plan, task, interval, dry=dry, scan=scan,
                                before_step=before_step, poll=poll, single_round=single_round)
             if single_round and poll:
@@ -195,8 +198,20 @@ class TaskExecutor:
             from extra_tasks import prepare_start
             try:
                 with self.daily_session(browser) as daily:
-                    prepare_start(daily)
+                    prompts = prepare_start(daily)
+                    from hero_plan import active
+                    if active() is not None and current_rules().hero_auto_scan:
+                        from hero_walk import scan_account
+                        try:
+                            scan_account(daily, prompts=prompts)
+                        except ReportRetry as error:
+                            active().blocked=True
+                            daily.log(f"武将扫描 · {error}，保留原名单，本轮禁止培养")
+                            self.restore_map(browser)
             except CaptureTimeout:
+                from hero_plan import active
+                if active() is not None:
+                    active().blocked=True
                 self.restore_map(browser, capture_timeout=True)
 
         if task and (not dry or names[0] == "任务奏报"):

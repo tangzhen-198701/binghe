@@ -38,7 +38,7 @@ class RotationPanel:
             return frame
         bar = row()
         for text, callback in (("添加账号", self.add), ("改名", self.rename), ("登录 / 核对角色", self.login),
-                               ("全选", self.select_all), ("保存设置", self.save)):
+                               ("武将培养", self.heroes), ("全选", self.select_all), ("保存设置", self.save)):
             ttk.Button(bar, text=text, command=callback).pack(side="left", padx=3)
         area = ttk.Frame(box)
         area.pack(fill="both", expand=True, pady=6)
@@ -119,8 +119,19 @@ class RotationPanel:
             raise ValueError("请只选择一个账号")
         return keys[0]
 
+    def heroes(self):
+        keys = self.table.selection()
+        self.app.open_heroes(keys[0] if len(keys)==1 else None)
+
     def login(self):
-        open_account(self.one())
+        key = self.one()
+        open_account(key)
+        from account_pool import ROOT
+        if (load_rules().hero_auto_scan and not (ROOT/"profiles"/"accounts"/key/"heroes.json").exists()
+                and messagebox.askokcancel("首次登录 · 武将扫描",
+                    f"请核对 {key} 的区服和角色，回到地图并关闭游戏窗口。完成后点确定，自动扫描武将。取消可稍后扫描。", parent=self.window)):
+            if self.app.open_heroes(key):
+                self.app.hero_panel.scan()
 
     def select_all(self):
         self.table.selection_set(*self.accounts)

@@ -323,6 +323,10 @@ class BeaconTest(unittest.TestCase):
         self.assertEqual(board_stamina(reader, self.pending), 315)
         reader.read.side_effect = ["315/200", "310/200"]
         self.assertIsNone(board_stamina(reader, self.pending))
+        reader.read.side_effect = ["110/200", "/200", "110/200"]
+        self.assertEqual(board_stamina(reader, self.pending),110)
+        reader.read.side_effect = ["110/200", "/200", "10/200"]
+        self.assertIsNone(board_stamina(reader, self.pending))
 
     def test_insufficient_or_ambiguous_stamina_skips_go_but_claims_rewards(self):
         self.policy.stamina_reserve = 60
@@ -443,6 +447,18 @@ class BeaconTest(unittest.TestCase):
         for bad in ("流寇等级10", "讨平山贼", "购买等级21", "征伐流寇等级21免费"):
             reader.read.return_value = bad
             self.assertIsNone(m.detail(reader, self.pending))
+
+    def test_camp_tight_title_requires_two_matching_full_readings(self):
+        import beacon_missions as m
+        reader = Mock()
+        reads = {((94,620,186,33),4): "集结营寨等级22"}
+        reader.read.side_effect = lambda im,box,s: reads.get((box,s),"集结苣寨等级22")
+        self.assertIsNone(m.detail(reader,self.pending))
+        reads[((93,616,187,37),6)] = "集结营寨等级22"
+        self.assertEqual(m.detail(reader,self.pending),("集结营寨",22))
+        for wrong in ("集结寨等级22","集结营寨等级23","讨平山贼等级22"):
+            reads[((93,616,187,37),6)] = wrong
+            self.assertIsNone(m.detail(reader,self.pending))
 
     def test_mission_level_dropped_last_digit_cannot_change_pending_key(self):
         import beacon_missions as m

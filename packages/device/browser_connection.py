@@ -93,13 +93,15 @@ class BrowserConnection:
         elif hasattr(self, "log"):
             print(message,file=self.log,flush=True)
 
-    def __init__(self, mode="desktop", *, headless=False):
+    def __init__(self, mode="desktop", *, headless=False, log_dir=None):
         if type(headless) is not bool or (headless and mode != "background"):
             raise ValueError("无窗口模式仅支持自动任务，不能打开登录页或桌面")
         self.headless = headless
         self.mode = mode
         self.directory = tempfile.TemporaryDirectory(prefix='ice-browser-')
-        self.log = (Path(__file__).resolve().parents[2] / 'logs' / 'browser-worker.log').open('a',encoding='utf8')
+        log_dir = Path(log_dir) if log_dir is not None else Path(__file__).resolve().parents[2] / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self.log = (log_dir / "browser-worker.log").open("a", encoding="utf8")
         worker = [sys.executable, "-u", str(Path(__file__).with_name("browser_worker.py"))]
         if mode in ("login", "background"):
             worker = ["node", str(Path(__file__).with_name("web_worker.mjs"))]
@@ -113,7 +115,7 @@ class BrowserConnection:
             for line in self.process.stdout:
                 if line.startswith('ICE_RPC '):
                     self.messages.put(json.loads(line[8:]))
-            self.messages.put({'error':'浏览器原生控制进程退出，主窗口已保留；详情见 logs/browser-worker.log'})
+            self.messages.put({"error": f"浏览器原生控制进程退出，主窗口已保留。详情见 {self.log.name}"})
         threading.Thread(target=read,daemon=True).start()
         try:
             self.dev=SimpleNamespace(serial=self.request('connect', mode="headless" if headless else mode))
@@ -132,7 +134,7 @@ class BrowserConnection:
                 result=self.messages.get(timeout=60 if command == "scrollQuest" else 30)
             except (OSError,queue.Empty) as error:
                 self.close()
-                raise RuntimeError('浏览器控制超时或退出，请重新连接') from error
+                raise RuntimeError(f"浏览器控制超时或退出，请重新连接。详情见 {self.log.name}") from error
             if 'error' in result:
                 if result.get('code') == 'PAGE_CRASHED':
                     raise PageCrashed(result['error'])

@@ -14,6 +14,27 @@ from quest import parse_quest
 
 
 class GameplayTests(unittest.TestCase):
+    def test_poll_finish_order_requires_healing_last_even_for_old_configs(self):
+        order = ["信函领取", "讨伐宝箱奖励领取", "居民工作分配", "治疗伤兵"]
+        self.assertEqual(self.data.pop("poll_finish_order"), order)
+        self.assertEqual(self.write().poll_finish_order, tuple(order))
+        legacy = [order[1], order[0], order[-1]]
+        self.assertEqual(self.write(poll_finish_order=legacy).poll_finish_order, (order[1],order[0],*order[2:]))
+        for bad in (None, [], order[:-1], order[::-1], [order[0], order[0], order[2]], [*order, order[2]],
+                    [order[2], order[0], order[1], order[3]]):
+            with self.assertRaisesRegex(RuntimeError, "poll_finish_order"):
+                self.write(poll_finish_order=bad)
+
+    def test_poll_task_intervals(self):
+        self.assertEqual(self.data.pop("poll_task_intervals"), {"resident_work":3600, "healing":3600})
+        self.assertEqual(dict(self.write().poll_task_intervals), {"居民工作分配":3600, "治疗伤兵":3600})
+        self.assertEqual(dict(self.write(poll_task_intervals={"healing":300}).poll_task_intervals),
+                         {"居民工作分配":3600, "治疗伤兵":300})
+        for bad in (None, [], {"typo":3600}, {"healing":True}, {"healing":299},
+                    {"resident_work":86401}, {"resident_work":"3600"}):
+            with self.assertRaisesRegex(RuntimeError,"poll_task_intervals"):
+                self.write(poll_task_intervals=bad)
+
     def test_scene_free_switch(self):
         self.assertTrue(self.data.pop("scene_free"))
         self.assertTrue(self.write().scene_free)
@@ -21,6 +42,21 @@ class GameplayTests(unittest.TestCase):
         for invalid in (1, "true", None):
             with self.assertRaisesRegex(RuntimeError, "scene_free"):
                 self.write(scene_free=invalid)
+
+    def test_startup_prompts(self):
+        self.assertTrue(self.data.pop("startup_prompts"))
+        self.assertTrue(self.write().startup_prompts)
+        self.assertFalse(self.write(startup_prompts=False).startup_prompts)
+        for bad in (0, "true", None):
+            with self.assertRaisesRegex(RuntimeError, "startup_prompts"):
+                self.write(startup_prompts=bad)
+
+    def test_resource_healing_switch(self):
+        self.assertTrue(self.data.pop("resource_healing"))
+        self.assertTrue(self.write().resource_healing)
+        self.assertFalse(self.write(resource_healing=False).resource_healing)
+        with self.assertRaisesRegex(RuntimeError, "resource_healing"):
+            self.write(resource_healing=1)
 
     def test_free_healing_switch(self):
         self.assertTrue(self.data.pop("retry_free_healing_next_poll"))
@@ -262,7 +298,7 @@ class GameplayTests(unittest.TestCase):
             dict(caravan_min_lead=200000.0), dict(caravan_min_lead=100000000),
             dict(build_speed_reserve_minutes=2.5), dict(main_objectives=["建筑","建筑"]),
             dict(forge_stone_reserve=-1), dict(equipment_furnace_level=14), dict(forge_stone_reserve=True),
-            dict(allow_equipment_forge=1), dict(allow_equipment_forge="true"),
+            dict(allow_equipment_enhance=1), dict(allow_equipment_forge=1), dict(allow_equipment_forge="true"),
             dict(dismiss_promotions=1), dict(dismiss_promotions="false"),
             dict(return_from_mall=1), dict(return_from_mall="true"),
             dict(main_objectives=["充值"]), dict(allow_purchase=True), dict(gather_order=""),
@@ -298,6 +334,11 @@ class GameplayTests(unittest.TestCase):
                 self.write(**{key:1})
 
     def test_guided_exchange_requires_explicit_boolean(self):
+        self.assertTrue(self.data.pop("hero_exchange_default"))
+        self.assertTrue(self.write().hero_exchange_default)
+        with self.assertRaisesRegex(RuntimeError,"hero_exchange_default"):
+            self.write(hero_exchange_default=1)
+        self.data.pop("hero_exchange_default",None)
         self.assertTrue(self.data.pop("guided_star_exchange"))
         self.assertFalse(self.write().guided_star_exchange)
         with self.assertRaisesRegex(RuntimeError,"guided_star_exchange"):
@@ -436,7 +477,7 @@ class GameplayTests(unittest.TestCase):
                 self.write(treasure_auto_recommend=value)
 
     def test_home_shortcuts_are_independent_opt_outs(self):
-        for key in ("home_help", "home_gift", "march_gift", "home_panel_return", "poll_claim_welcome"):
+        for key in ("home_help", "healing_help_shortcut", "home_gift", "march_gift", "home_panel_return", "poll_claim_welcome", "alliance_top_chest"):
             self.data.pop(key)
             self.assertIs(getattr(self.write(),key),True)
             self.assertIs(getattr(self.write(**{key:False}),key),False)
@@ -593,6 +634,9 @@ class GameplayTests(unittest.TestCase):
 
     def test_legacy_objectives_keep_their_scope(self):
         self.data.pop("forge_stone_reserve")
+        self.data.pop("allow_equipment_enhance")
+        self.assertTrue(self.write().allow_equipment_enhance)
+        self.assertIn("跳过装备强化", self.write(allow_equipment_enhance=False).summary())
         self.data.pop("allow_equipment_forge")
         policy = self.write(main_objectives=["武将", "建筑"])
         self.assertEqual(policy.forge_stone_reserve, 0)

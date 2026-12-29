@@ -167,7 +167,7 @@ def universal_type(im, y):
     return kinds[0] if len(kinds)==1 else None
 
 
-def exchange(task, daily, name, state):
+def exchange(task, daily, name, state, *, reserve=0):
     reader = task.reader
     key = "指引兑换·"+name
     if (not task.policy.guided_star_exchange or name in ("赵云","吕布")
@@ -198,7 +198,7 @@ def exchange(task, daily, name, state):
             if universal_type(im,y) != required:
                 task.log(f"升星 · 未核实{required}通用碎片，不兑换")
                 return state
-    needed = gap(*state.shards, stock)
+    needed = gap(*state.shards, max(0, stock-reserve))
     task.log(f"升星 · {name}专属 {state.shards[0]}/{state.shards[1]}，可兑 {stock}，本格计划兑换 {needed}")
     if not needed:
         task.log(f"升星 · 可兑{stock}，材料不足以补齐本格，关闭")
@@ -217,7 +217,12 @@ def exchange(task, daily, name, state):
     if not selected or selected[0] != 0:
         raise ReportRetry("升星 · 未核实初始数量和库存")
     _, top = selected
-    if needed > 4:
+    shortcut = [(x,y) for text,x,y in reader.labels(task.last_image)
+                if re.sub(r"[，,\s]","",text) == f"兑换{needed}个提升1阶" and top+221 <= y <= top+269
+                and 165 <= x <= 300] if reserve or getattr(task,"use_exchange_choice",False) is True else []
+    if len(shortcut)==1:
+        task.click((162,shortcut[0][1]),.6)
+    elif needed > 4:
         daily.ensure_active()
         daily.browser.request("quantityDrag", x=117, y=top+176, direction=117+round(144*needed/stock))
         daily.frame(.6)
@@ -293,7 +298,13 @@ def stable_detail(task, target):
     failure(task.log, "升星", im, "星级或蓝箭头未连续核实")
 
 
-def promote(task, daily, target):
+def promote(task, daily, target, *, stage=0):
+    from hero_plan import active
+    if active() is not None:
+        from hero_walk import cultivate
+        return cultivate(task, daily, "star", target, stage=stage)
+    if stage:
+        return
     from main_task import icon
     for rank in range(16):
         card = guided_card(task, rank)

@@ -15,7 +15,7 @@ from task_board import TaskBoard, BLUE, INK, MUTED, PAPER, WHITE
 from browser_connection import BrowserConnection as BrowserWindow, CaptureTimeout, PageLoading, LoginRequired
 from engine import in_window
 from cultivation import load_preferences
-from gameplay import DEFAULT_LOOT, BUILDING_ORDER, CAMPAIGN_POLL, MARCH_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, current_rules, DEFAULT_CARAVAN_LEVEL_LEAD, MIN_BUILD_MINUTES, TASK_OPTIONS, load_rules, rule_session
+from gameplay import DEFAULT_LOOT, BUILDING_ORDER, CAMPAIGN_POLL, MARCH_POLL, HEAL_POLL, MAIL_POLL, NOBILITY_POLL, WORK_POLL, current_rules, DEFAULT_CARAVAN_LEVEL_LEAD, MIN_BUILD_MINUTES, TASK_OPTIONS, load_rules, rule_session
 from diagnostics import configure, diagnose
 logger = configure(Path(__file__).resolve().parents[2] / "logs")
 from PIL import Image, ImageTk
@@ -181,6 +181,7 @@ class App(PlanExecutor):
         self.heading.pack(side="left")
         button(top,"运行设置",self.open_settings,"right")
         button(top,"多账号轮转",self.open_rotation,"right")
+        button(top,"武将培养",self.open_heroes,"right")
 
         self.settings = dialog = Toplevel(win)
         dialog.withdraw()
@@ -755,6 +756,12 @@ class App(PlanExecutor):
             else:
                 self.clear_snapshot()
 
+    def open_heroes(self, key=None):
+        from hero_panel import HeroPanel
+        if not hasattr(self, "hero_panel"):
+            self.hero_panel = HeroPanel(self)
+        return self.hero_panel.show(key)
+
     def open_rotation(self):
         from rotation_panel import RotationPanel
         if not hasattr(self, "rotation_panel"):
@@ -796,8 +803,18 @@ class App(PlanExecutor):
             confirm += ("\n行军栏有数字礼盒时打开战利品，优先一键领取。" if policy.march_gift
                         else "\n玩法规则已关闭行军战利品领取。")
         if confirm and HEAL_POLL in confirm:
-            confirm += ("\n军医所两帧确认伤兵后只点免费立即治疗，每轮最多一次，不使用资源、元宝或加速。"
-                        if policy.free_healing else "\n玩法规则已关闭治疗伤兵。")
+            if policy.free_healing:
+                confirm += f"\n每个账号间隔 {policy.interval_text(HEAL_POLL)} 在轮询最后检查军医所，优先免费立即治疗，每轮最多一次。"
+                if policy.resource_healing:
+                    confirm += "免费额度耗尽后可用肉、木、煤、铁按默认选量治疗一批。"
+                if policy.home_help:
+                    confirm += "出现同盟帮助或同盟互助时请求帮助。"
+                confirm += "不花元宝，不加速。"
+            else:
+                confirm += "\n玩法规则已关闭治疗伤兵。"
+        if confirm and WORK_POLL in confirm:
+            confirm += (f"\n每个账号间隔 {policy.interval_text(WORK_POLL)} 检查居民头像，有红点时从上到下用未分配居民补空位，不撤换在岗居民。"
+                        if policy.resident_work else "\n玩法规则已关闭居民工作分配。")
         if confirm and NOBILITY_POLL in confirm:
             confirm += ("\n爵位经验领取会领取免费经验礼盒并使用已有爵位经验卡，不购买、不前往。"
                         if policy.nobility_claim else "\n玩法规则已关闭爵位经验领取。")
@@ -839,12 +856,14 @@ class App(PlanExecutor):
                     confirm += (f"\n建筑升级可用建造和通用加速，合计保留 {policy.build_speed_reserve_minutes} 分钟。"
                                 + ("缺料时可使用背包资源包和自选箱。" if policy.build_refill else "缺料跳过。"))
                 if "升星" in policy.main_objectives:
-                    confirm += "\n武将升星优先用本人碎片。" + ("不足时可用通用碎片补齐本格。" if policy.guided_star_exchange else "")
+                    confirm += "\n武将培养按各账号已保存的顺序执行，未配置不消耗。" + ("只为获授权武将按预留补齐一格。" if policy.guided_star_exchange else "")
                 if "科研" in policy.main_objectives:
                     confirm += (f"\n空闲时研究科技，可补齐四种基础资源并请求同盟帮助。已有研究只用科研专用包，至少保留 {policy.research_speed_reserve_minutes} 分钟，"
                                 "能完成当前研究才加速。")
                 if "武器" in policy.main_objectives:
-                    confirm += "\n装备任务会自动穿戴并使用自动填充材料，出现史诗材料警告时取消。"
+                    confirm += "\n装备强化和锻造各按本账号对应顺序执行，会自动穿戴，空名单不操作。"
+                    if policy.allow_equipment_enhance:
+                        confirm += "强化自动填充出现史诗材料时取消。"
                     if policy.allow_equipment_forge:
                         confirm += f"只锻造传奇装备，锻造石至少留 {policy.forge_stone_reserve}。"
                 if batch is not None:

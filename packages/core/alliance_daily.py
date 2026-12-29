@@ -233,7 +233,41 @@ def scroll(d):
     d.frame(.9)
 
 
+def top_chest(im):
+    """Red and gold chest beside the key meter on the normalized gift page."""
+    if not page(im, "gift") or not icon(im, "key", (110, 69, 167, 142)):
+        return False
+    hsv = cv2.cvtColor(im[81:100, 28:94], cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (12, 95, 160), (35, 255, 255))
+    return (cv2.countNonZero(gold) > 180
+            and color(im, 50, 108, 23, 17, "red"))
+
+
+def claim_top_chest(d):
+    # A single tap collects the entire numbered stack, even at the daily tab cap.
+    if not top_chest(d.last) or not badge(d.last, 102, 81):
+        return True
+    fresh = d.frame(.25)
+    if not top_chest(fresh) or not badge(fresh, 102, 81):
+        d.report("同盟礼物 · 左上宝箱角标变化，本轮未点")
+        return False
+    d.tap(64, 110, .75)
+    if wait_for(d, reward_continue, attempts=5) is not None:
+        button = reward_continue(d.last)
+        if reward_continue(d.frame(.2)) == button:
+            d.tap(*button, .85)
+            def cleared(im):
+                return top_chest(im) and not badge(im, 102, 81)
+            if wait_for(d, cleared, attempts=5) is not None and cleared(d.frame(.25)):
+                d.report("同盟礼物 · 左上宝箱已领取，奖励页已关闭，数字角标消失")
+                return True
+    d.report("同盟礼物 · 左上宝箱领取结果未确认，本轮不重复点击")
+    return False
+
+
 def gifts(d):
+    if current_rules().alliance_top_chest and not claim_top_chest(d):
+        return
     for i, title in enumerate(("同盟礼物宝箱", "同盟送礼")):
         if not page(d.last, "gift"):
             continue

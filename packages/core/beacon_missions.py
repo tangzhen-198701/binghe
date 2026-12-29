@@ -30,6 +30,12 @@ def detail(reader, im):
                 continue
             readings.setdefault((match[1], match[2]), set()).add(scale)
     if not readings:
+        # The description can bleed into 营. Never accept a similar character
+        # as a substitute. Require the whole title and level in both crops.
+        narrow = reader.read(im,(94,620,186,33),4)
+        camp = re.fullmatch(r"集结营寨[.·、。:,：]?等级([1-9]\d?)[.]?",narrow)
+        if camp and reader.read(im,(93,616,187,37),6) == narrow:
+            return "集结营寨", int(camp[1])
         return
     # One 22 was read as 2. The level is part of the duplicate guard, so
     # never pick a different name or choose between two complete levels.
@@ -361,7 +367,13 @@ class Missions:
             reason = ("体力未读清" if budget is None else
                       f"体力不足，当前可用 {budget}，消耗 {cost} 后低于预留 {self.policy.stamina_reserve}")
         elif camp and (before is None or before != budget):
-            reason = "体力未读清或上次扣费尚未同步"
+            from frame_diagnostics import failure
+            reason = ("体力未读清" if before is None else
+                      f"上次扣费尚未同步，面板体力 {before}，本轮可用 {budget}")
+            failure(d.report, "烽火台", d.last, f"{name} {reason}，未前往",
+                    boxes=((0,0,120,46),(94,619,255,37)))
+            close_detail(d)
+            return remaining
         elif march and old and old[0] >= old[1]:
             reason = f"出征队列已满（{old[0]}/{old[1]}），无法出征，等下轮复查"
         if reason:

@@ -17,6 +17,11 @@ class Goal:
     quality: str = ""
     resource: str = ""
     camp: str = ""
+    star_stage: int = 0
+
+    @property
+    def equipment_mode(self):
+        return "forge" if "锻造" in self.title else "enhance"
 
 
 def scan_label(reader, image, text, top):
@@ -93,7 +98,7 @@ def parse_goal(text, *, completed_arena=False):
     text = re.sub(r"\((\d{1,5}/\d{1,5})\)$", r"\1", text)
     if re.fullmatch(r"完成3次普通招募[012]/3", text):
         return Goal("招募", "完成3次普通招募", int(text[-3]), 3)
-    match = re.fullmatch(r"(.+?[场次级关备器技星件])(\d{1,5})/([1-9]\d{0,4})", text)
+    match = re.fullmatch(r"(.+?[场次级关备器技星阶件])(\d{1,5})/([1-9]\d{0,4})", text)
     if not match:
         return
     title, done, total = match[1], int(match[2]), int(match[3])
@@ -106,9 +111,9 @@ def parse_goal(text, *, completed_arena=False):
     hero = re.fullmatch(r"将([1-5])名武将(?:提升至|升级到|升级至|提升到)([1-9]\d?)级", title)
     if hero and int(hero[1]) == total:
         return Goal("武将", title, done, total, int(hero[2]))
-    star = re.fullmatch(r"培养([1-9]\d?)[个名]武将至([1-5])星", title)
-    if star and int(star[1]) == total:
-        return Goal("升星", title, done, total, int(star[2]))
+    star = re.fullmatch(r"培养([1-9]\d?)[个名]武将至([1-5])星(?:([1-4])阶)?", title)
+    if star and int(star[1]) == total and not (star[2] == "5" and star[3]):
+        return Goal("升星", title, done, total, int(star[2]), star_stage=int(star[3] or 0))
     if title == f"同盟捐助{total}次":
         return Goal("同盟捐助", title, done, total)
     if title == f"完成{total}件居民事件":

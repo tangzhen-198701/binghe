@@ -117,6 +117,34 @@ class AccountPanelTests(unittest.TestCase):
             finally:
                 win.destroy()
 
+    def test_worker_skips_browser_and_preserves_last_poll_while_both_tasks_wait(self):
+        import os
+        import sqlite3
+        from contextlib import closing
+        import account_worker
+        from gameplay import WORK_POLL, HEAL_POLL, load_rules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "profiles" / "accounts" / "A"
+            (state / "daily").mkdir(parents=True)
+            with closing(sqlite3.connect(state / "daily" / "history.db", isolation_level=None)) as db:
+                db.execute("CREATE TABLE poll_checks(task TEXT PRIMARY KEY, started REAL)")
+                db.executemany("INSERT INTO poll_checks VALUES (?,?)", [(WORK_POLL,1000), (HEAL_POLL,1120)])
+            job = dict(key="A", policy=repr(load_rules().for_task({})), task=None, plan=[], preview=False,
+                       polling=dict(items=[WORK_POLL, HEAL_POLL], alliance=False), overrides={})
+            messages = []
+            with patch.object(account_worker, "BASE", Path(tmp)), patch.dict(os.environ, ICE_ROTATION_KEY="A"), \
+                    patch("diagnostics.configure"), patch("rotation.account_state"), \
+                    patch("poll_clock.time") as clock, patch("browser_connection.BrowserConnection") as chrome, \
+                    patch.object(account_worker.Events, "put", side_effect=messages.append):
+                clock.time.return_value = 2800
+                account_worker.run(job)
+                chrome.assert_not_called()
+            self.assertIn("剩余 00:30:00", messages[0])
+            self.assertIn("剩余 00:32:00", messages[1])
+            self.assertFalse((state / "last_poll").exists())
+            self.assertFalse((state / "tasks.json").exists())
+
     def test_worker_process_rejects_changed_policy_before_opening_browser(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(account_pool, "ROOT", Path(tmp)):
             messages = []

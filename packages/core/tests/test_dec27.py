@@ -12,6 +12,23 @@ from round_audit import verdict
 
 
 class Recovery(unittest.TestCase):
+    def test_resource_search_twilight_needs_clear_snow_and_magnifier(self):
+        im = np.zeros((846,476,3),np.uint8)
+        with patch("quest.search_panel",return_value=True), patch("town_queue.drawer_handle",return_value=(18,381)), \
+             patch("quest.search_icon",return_value=(41,403)) as lens:
+            for tint in ((246,182,171),(201,134,137)):
+                im[321:350,174:203] = tint
+                tap = Mock()
+                quest.tap_clear_snow(im,tap,98,422)
+                tap.assert_called_once_with(188,335,1.5)
+                im[329:340,182:194] = 0
+                with self.assertRaises(quest.ReportRetry):
+                    quest.tap_clear_snow(im,tap,98,422)
+            im[321:350,174:203] = tint
+            lens.return_value = None
+            with self.assertRaises(quest.ReportRetry):
+                quest.tap_clear_snow(im,tap,98,422)
+
     def test_expanded_march_list_blocks_old_blank(self):
         im = np.zeros((846,476,3), np.uint8)
         im[300:360,173:205] = (252,218,208)
