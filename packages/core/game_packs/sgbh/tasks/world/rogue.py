@@ -1,4 +1,3 @@
-from infrastructure.ocr import SystemOCR
 import time
 from pathlib import Path
 from game_packs.sgbh.paths import ROOT
@@ -185,7 +184,7 @@ def run_rogue(t,phone,v,rules,stop,log,dry):
         # Verify the OCR path before any click, including dismissing a welcome popup.
         with closing(Reader()) as reader:
             reader.check_available()
-            log(f"{SystemOCR.name} 本机简体中文文字识别自检通过")
+            log("Windows 本机简体中文文字识别自检通过")
             retry_network = not dry
             while True:
                 try:

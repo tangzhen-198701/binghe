@@ -12,7 +12,6 @@ from tkinter import ttk, messagebox, simpledialog
 
 from account_pool import SETTINGS, load_settings, profile, open_account, supervise, recent_log
 from connection_modes import LABELS, Target
-from sgbh_ui.task_board import UI_FONT
 from game_packs.sgbh.policies.gameplay import load_rules
 from scheduler.rotation import Rotation
 
@@ -31,7 +30,7 @@ class RotationPanel:
         w.bind("<Escape>", lambda e: self.stop())
         box = ttk.Frame(w, padding=16)
         box.pack(fill="both", expand=True)
-        ttk.Label(box, text="账号管理与运行 · 可只登录并选择一个账号", font=(UI_FONT, 14, "bold")).pack(anchor="w")
+        ttk.Label(box, text="账号管理与运行 · 可只登录并选择一个账号", font=("Microsoft YaHei UI", 14, "bold")).pack(anchor="w")
         ttk.Label(box, text="每个目录固定绑定一个角色。先逐个登录核对区服与角色，关闭游戏窗口，再选择账号。").pack(anchor="w", pady=6)
         def row():
             frame = ttk.Frame(box)

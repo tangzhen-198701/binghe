@@ -8,8 +8,7 @@ import {viewport} from './web_capture.mjs'
 export function profileDirectory(platform = process.platform, env = process.env) {
   const suffix = ['IceAgeAutoCompanion','Chrome']
   if (env.ICE_ROTATION_KEY !== undefined) {
-    if (!['win32','darwin'].includes(platform) || typeof env.ICE_ROTATION_KEY !== 'string' ||
-        !/^(A|B|slot-[1-9][0-9]*)$/.test(env.ICE_ROTATION_KEY))
+    if (platform !== 'win32' || !/^(A|B|slot-[1-9][0-9]*)$/.test(env.ICE_ROTATION_KEY))
       throw Error('多账号目录编号无效')
     suffix.splice(1, 1, 'DualLoginTest', env.ICE_ROTATION_KEY)
   }

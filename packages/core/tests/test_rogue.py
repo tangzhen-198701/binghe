@@ -243,7 +243,6 @@ class BackgroundOcrTests(unittest.TestCase):
             self.assertFalse(run_rogue({}, phone, vision, rules, stop, log, True))
             reader.return_value.check_available.assert_called_once()
             reader.return_value.close.assert_called_once()
-        from infrastructure.ocr import SystemOCR
-        log.assert_any_call(f"{SystemOCR.name} 本机简体中文文字识别自检通过")
+        log.assert_any_call("Windows 本机简体中文文字识别自检通过")
         phone.click.assert_not_called()
         rules.reserve.assert_not_called()

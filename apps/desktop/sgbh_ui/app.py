@@ -10,8 +10,8 @@ from pathlib import Path
 from tkinter import END, Canvas, Text, Tk, Toplevel, messagebox, ttk
 
 from device import Vision, crop
-from connection_modes import Target, LABELS, HINTS, USB_CHANNELS, available_targets, login_routes
-from sgbh_ui.task_board import TaskBoard, UI_FONT, BLUE, INK, MUTED, PAPER, WHITE
+from connection_modes import Target, LABELS, HINTS, USB_CHANNELS, login_routes
+from sgbh_ui.task_board import TaskBoard, BLUE, INK, MUTED, PAPER, WHITE
 from browser_connection import BrowserConnection as BrowserWindow, CaptureTimeout, PageLoading, LoginRequired
 from scheduler.timing import in_window
 from game_packs.sgbh.policies.cultivation import load_preferences
@@ -143,11 +143,9 @@ class App(PlanExecutor):
         win.title("冰河助手")
         win.configure(bg=PAPER)
         style = ttk.Style(win)
-        if sys.platform == "darwin" and "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Title.TCheckbutton",background=WHITE,foreground=INK,font=(UI_FONT,11,"bold"))
-        style.configure("Choice.TCheckbutton",background=WHITE,foreground=INK,font=(UI_FONT,10))
-        style.configure("Action.TButton",font=(UI_FONT,10),padding=(8,5))
+        style.configure("Title.TCheckbutton",background=WHITE,foreground=INK,font=("Microsoft YaHei UI",11,"bold"))
+        style.configure("Choice.TCheckbutton",background=WHITE,foreground=INK,font=("Microsoft YaHei UI",10))
+        style.configure("Action.TButton",font=("Microsoft YaHei UI",10),padding=(8,5))
         self.report = next((t for t in self.tasks if t["name"]=="贼寇"),None)
         if self.report is None:
             self.report = defaults()[5]
@@ -179,7 +177,7 @@ class App(PlanExecutor):
         body = tk.Frame(win,bg=PAPER,padx=16,pady=14)
         body.pack(fill="both",expand=True)
         top = strip(body,pady=(0,14))
-        self.heading = tk.Label(top,bg=PAPER,fg=INK,font=(UI_FONT,15,"bold"))
+        self.heading = tk.Label(top,bg=PAPER,fg=INK,font=("Microsoft YaHei UI",15,"bold"))
         self.heading.pack(side="left")
         button(top,"运行设置",self.open_settings,"right")
         button(top,"多账号轮转",self.open_rotation,"right")
@@ -206,8 +204,7 @@ class App(PlanExecutor):
         ttk.Label(guide, text="仅推荐连接方式，登录后请核对区服和角色。", foreground=MUTED).pack(side="left", padx=6)
         r = row()
         ttk.Label(r,text="连接模式").pack(side="left")
-        self.targets = available_targets(sys.platform)
-        self.target = combo(r,[LABELS[mode] for mode in self.targets],15)
+        self.target = combo(r,[LABELS[mode] for mode in Target],15)
         hint_row = row()
         self.mode_hint = ttk.Label(hint_row, foreground=MUTED, wraplength=420)
         self.mode_hint.pack(anchor="w")
@@ -225,8 +222,7 @@ class App(PlanExecutor):
                 self.package_entry.insert(0, saved_usb["package"])
         self.mode_file = root / "connection-mode.txt"
         saved = self.mode_file.read_text(encoding="utf8").strip() if self.mode_file.exists() else ""
-        saved_mode = Target.from_saved(saved)
-        self.choose_target(saved_mode if saved_mode in self.targets else Target.VISIBLE)
+        self.target.current(Target.from_saved(saved))
         self.target.bind("<<ComboboxSelected>>",self.select_mode)
         self.select_mode()
         ttk.Label(r,text="空闲复查（分钟）").pack(side="left",padx=(10,0))
@@ -264,14 +260,12 @@ class App(PlanExecutor):
 
         bar = strip(body)
         bar.pack_configure(side="bottom",pady=(10,0))
-        self.info = tk.Label(bar,bg=PAPER,fg=MUTED,font=(UI_FONT,10))
+        self.info = tk.Label(bar,bg=PAPER,fg=MUTED,font=("Microsoft YaHei UI",10))
         self.info.pack(side="left")
         self.start_button = tk.Button(bar,text="选择账号执行",command=self.open_rotation,
-                                     bg=PAPER if sys.platform == "darwin" else BLUE,
-                                     fg=BLUE if sys.platform == "darwin" else WHITE,
-                                     activebackground="#0d5563",activeforeground=WHITE,
+                                     bg=BLUE,fg=WHITE,activebackground="#0d5563",activeforeground=WHITE,
                                      relief="flat",bd=0,padx=22,pady=6,cursor="hand2",
-                                     font=(UI_FONT,11,"bold"))
+                                     font=("Microsoft YaHei UI",11,"bold"))
         self.start_button.pack(side="right",padx=(8,0))
         self.stop_button = button(bar,"停止 (Esc)",self.stop_all,"right")
         self.scan_button = button(bar,"扫描奏报",lambda:self.run(True,scan=True),"right")
@@ -283,7 +277,7 @@ class App(PlanExecutor):
         main.rowconfigure(1,weight=1)
         left = tk.Frame(main,bg=PAPER)
         left.grid(row=0,column=0,sticky="ew",pady=(0,8),padx=(0,14))
-        tk.Label(left,text="执行顺序",bg=PAPER,fg=INK,font=(UI_FONT,11,"bold")).pack(side="left")
+        tk.Label(left,text="执行顺序",bg=PAPER,fg=INK,font=("Microsoft YaHei UI",11,"bold")).pack(side="left")
         tk.Label(left,text="拖动左侧手柄排序",bg=PAPER,fg=MUTED).pack(side="right")
         default_lead = policy.caravan_min_level_lead if policy else DEFAULT_CARAVAN_LEVEL_LEAD
         viewport = tk.Frame(main, bg=PAPER)
@@ -310,7 +304,7 @@ class App(PlanExecutor):
                          height=min(self.board.winfo_reqheight(), max(390, win.winfo_screenheight()-335)))
         right = tk.Frame(main,bg=PAPER)
         right.grid(row=0,column=1,sticky="ew",pady=(0,8))
-        tk.Label(right,text="运行日志",bg=PAPER,fg=INK,font=(UI_FONT,11,"bold")).pack(side="left")
+        tk.Label(right,text="运行日志",bg=PAPER,fg=INK,font=("Microsoft YaHei UI",11,"bold")).pack(side="left")
         for title,command in (("最近截图",self.show_snapshot),("玩法规则",self.show_rules),
                               ("最大化检测",self.check_maximized)):
             tk.Button(right,text=title,fg=BLUE,bg=PAPER,cursor="hand2",command=command,
@@ -320,7 +314,7 @@ class App(PlanExecutor):
         scroll = ttk.Scrollbar(panel)
         scroll.pack(side="right",fill="y")
         self.log = Text(panel,width=43,height=14,wrap="char",relief="flat",bg="#142b3d",fg="#d1ece6",
-                        padx=12,pady=12,spacing3=4,font=(UI_FONT,9),yscrollcommand=scroll.set)
+                        padx=12,pady=12,spacing3=4,font=("Microsoft YaHei UI",9),yscrollcommand=scroll.set)
         scroll.config(command=self.log.yview)
         self.log.pack(fill="both",expand=True)
         self.show()
@@ -328,11 +322,6 @@ class App(PlanExecutor):
         win.update_idletasks()
         win.minsize(win.winfo_reqwidth(),win.winfo_reqheight())
         self.events.put(HINTS[self.mode])
-        if sys.platform == "darwin":
-            from shutil import which
-            if not which("node") or not Path("packages/device/node_modules/playwright-core").is_dir():
-                self.events.put("使用网页模式前，请在项目目录运行 bash start.command --web-setup。")
-            self.events.put("Mac 请先做只读检查，核对截图、文字读数和角色后再执行。")
         if self.mode.runs_tasks:
             self.events.put("勾选任务后点击「选择账号执行」，在轮转面板登录并选择一个或多个账号。")
         self.events.put("轮询到点会等整轮结束。启用同盟任务时，取消自动同盟战争将停止游戏内自动集结。")
@@ -561,10 +550,7 @@ class App(PlanExecutor):
 
     @property
     def mode(self):
-        return self.targets[self.target.current()]
-
-    def choose_target(self, mode):
-        self.target.current(self.targets.index(mode))
+        return Target(self.target.current())
 
     def usb_choice(self):
         channel = USB_CHANNELS[self.usb_channel.get()]
@@ -584,13 +570,13 @@ class App(PlanExecutor):
         self.idle()
         if route.usb_channel:
             self.usb_channel.set(route.usb_channel)
-        self.choose_target(route.mode)
+        self.target.current(route.mode)
         self.select_mode(remember=True)
         self.mode_hint.configure(text=route.hint + HINTS[route.mode])
 
     def select_mode(self, event=None, *, remember=False):
         if self.running:
-            self.choose_target(self.connected_target)
+            self.target.current(self.connected_target)
             self.events.put("请先停止运行再切换模式")
             return
         if self.mode != self.connected_target:
@@ -615,14 +601,14 @@ class App(PlanExecutor):
 
     def open_login(self):
         self.idle()
-        self.choose_target(Target.LOGIN)
+        self.target.current(Target.LOGIN)
         self.select_mode()
         self.events.put("请在专用 Chrome 窗口中手动登录，进入地图后点击「登录完成」。")
         self.connect()
 
     def resume_background(self):
         self.idle()
-        self.choose_target(self.login_return)
+        self.target.current(self.login_return)
         self.select_mode()
         self.mode_file.write_text(self.mode.saved_key, encoding="utf8")
         self.connect()
@@ -630,7 +616,7 @@ class App(PlanExecutor):
             self.events.put(f"已切回{self.target.get()}。任务不会自动恢复，请先点击「只读预览」。")
 
     def needs_connection(self):
-        if not self.phone or self.connected_target != self.mode:
+        if not self.phone or self.connected_target != self.target.current():
             return True
         if self.mode == Target.USB:
             return self.phone.closed or self.usb_choice() != self.connected_usb
@@ -755,11 +741,7 @@ class App(PlanExecutor):
     def stop_all(self):
         self.stop.set()
         import subprocess
-        try:
-            subprocess.Popen(["node", "scripts/auto.mjs", "--stop"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except FileNotFoundError:
-            self.events.put("已请求停止桌面任务，未找到 Node.js，无法发送外部停止指令。")
-            return
+        subprocess.Popen(["node", "scripts/auto.mjs", "--stop"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.events.put("已请求停止桌面任务和流寇自动模式")
 
     def set_running(self, active):

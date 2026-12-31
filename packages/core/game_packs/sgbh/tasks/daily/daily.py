@@ -1,5 +1,4 @@
 """Daily helper for the calibrated 476 x 846 web game area."""
-from infrastructure.ocr import SystemOCR
 from pathlib import Path
 from contextvars import ContextVar
 from contextlib import contextmanager
@@ -1366,7 +1365,7 @@ def run(d, preview, selected=None, *, dongzhuo=False, daily_items=None):
 
     d.reader.check_available()
     d.set_execution(not preview)
-    d.report(f"{SystemOCR.name} 本机简体中文文字识别自检通过")
+    d.report("Windows 本机简体中文文字识别自检通过")
     wait_ready(d.browser, d.frame, ready, d.stop or threading.Event(), d.log)
     # On cold starts the map is drawn just before the offline-reward overlay.
     if getattr(d.browser, "mode", None) == "background" and d.home():

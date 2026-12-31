@@ -1081,7 +1081,6 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.read(self.frame[:, :, 0], self.box, 1, 175), "190/200")
         self.assertEqual(self.reader.recognize.call_args.args[0].ndim, 2)
 
-    @unittest.skipIf(sys.platform == "darwin", "WinRT only")
     def test_engine_requires_simplified_chinese(self):
         language, engine = Mock(), Mock()
         engine.is_language_supported.return_value = True
@@ -1101,7 +1100,6 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaisesRegex(Pause, "初始化失败"):
                 Reader._create_engine()
 
-    @unittest.skipIf(sys.platform == "darwin", "WinRT only")
     def test_missing_dependency_has_setup_instruction(self):
         modules = {
             "winrt.windows.graphics.imaging": SimpleNamespace(BitmapPixelFormat=Mock(), SoftwareBitmap=Mock()),

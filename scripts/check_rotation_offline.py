@@ -1,4 +1,4 @@
-"""Windows/macOS integration check: real worker/Chrome, no accounts or network pages."""
+"""Windows-only integration check: real worker/Chrome, no accounts or network pages."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(BASE / path) for path in ("packages/core", "packages/device", "apps/desktop")]
 from game_packs.sgbh.policies.gameplay import load_rules
 import account_pool
+from scheduler.rotation import chrome_directory
 
 
 def check():
@@ -25,10 +26,8 @@ def check():
         account_pool.__file__ = str(entry)
         os.environ.update(LOCALAPPDATA=temp, ICE_FAKE_ROOT=temp, NODE_OPTIONS="--import=" + fixture.as_uri(),
                           PYTHONPATH=os.pathsep.join(sys.path[:3]))
-        if sys.platform == "darwin":
-            os.environ["HOME"] = temp
         for key in "AB":
-            (account_pool.profile(key) / "Default").mkdir(parents=True)
+            (chrome_directory(temp, key) / "Default").mkdir(parents=True)
         job = dict(preview=True, overrides={}, policy=repr(load_rules().for_task({})))
         def run(key):
             messages = []

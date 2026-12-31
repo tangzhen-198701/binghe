@@ -1,12 +1,10 @@
 """Ordered desktop task selection. Expanding a row never changes its selection."""
-import sys
 import tkinter as tk
 from tkinter import ttk
 from game_packs.sgbh.policies.gameplay import DAILY_ITEMS, DEFAULT_LOOT, LOOT_ORDER, BUILDING_ORDER, DEFAULT_CARAVAN_LEVEL_LEAD, MAX_CARAVAN_LEVEL_LEAD, TASK_OPTIONS
 from sgbh_ui.poll_board import PollBoard
 from game_packs.sgbh.policies.plan_settings import plan_rows
 
-UI_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 INK = "#17314a"
 MUTED = "#536d80"
 BLUE = "#126d79"
@@ -38,7 +36,7 @@ class TaskBoard(tk.Frame):
                 for y in (6,12,18):
                     grip.create_oval(x,y,x+2,y+2,fill="#8097aa",outline="")
             self.grips[name] = grip
-            number = tk.Label(head,bg=WHITE,fg=MUTED,font=(UI_FONT if sys.platform == "darwin" else "Segoe UI",10,"bold"),width=3)
+            number = tk.Label(head,bg=WHITE,fg=MUTED,font=("Segoe UI",10,"bold"),width=3)
             number.pack(side="left",padx=(0,5))
             self.numbers[name] = number
             for part in (head,grip,number):
@@ -55,7 +53,7 @@ class TaskBoard(tk.Frame):
             if TASK_OPTIONS[name]:
                 arrow = tk.Button(head,text="▾" if expanded else "▸",command=lambda n=name:self.toggle(n),
                                   bg=WHITE,fg=BLUE,activebackground=PAPER,relief="flat",bd=0,
-                                  font=(UI_FONT if sys.platform == "darwin" else "Segoe UI Symbol",12),width=3,cursor="hand2")
+                                  font=("Segoe UI Symbol",12),width=3,cursor="hand2")
                 arrow.pack(side="right")
                 self.arrows[name] = arrow
                 detail = tk.Frame(row,bg=WHITE,padx=25,pady=5)
@@ -99,7 +97,7 @@ class TaskBoard(tk.Frame):
                     tk.Label(line,text="级",bg=WHITE,fg=INK).pack(side="left")
                 if expanded:
                     detail.pack(fill="x",pady=(0,4))
-            status = tk.Label(head,bg=WHITE,fg=MUTED,font=(UI_FONT,9))
+            status = tk.Label(head,bg=WHITE,fg=MUTED,font=("Microsoft YaHei UI",9))
             status.pack(side="right",padx=6)
             self.status[name] = status
         self.poll = PollBoard(self, poll, saved, building_order, changed)

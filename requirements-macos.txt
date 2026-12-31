@@ -1,5 +1,0 @@
-# Python 3.12/3.13, Apple Silicon or Intel. The browser and training are optional.
-numpy==2.2.6
-opencv-python-headless==4.12.0.88
-Pillow>=11.3,<14
-pyobjc-framework-Vision==13.0

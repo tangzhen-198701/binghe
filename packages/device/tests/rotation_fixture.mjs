@@ -7,12 +7,9 @@ import { writeFile } from 'node:fs/promises'
 const root = process.env.ICE_FAKE_ROOT
 const key = process.env.ICE_ROTATION_KEY
 assert.ok(root && root === process.env.LOCALAPPDATA && ['A', 'B'].includes(key))
-const mac = process.platform === 'darwin'
-if (mac) assert.equal(root, process.env.HOME)
-const base = mac ? join(root, 'Library', 'Application Support') : root
 const launch = chromium.launchPersistentContext.bind(chromium)
 chromium.launchPersistentContext = async (path, options) => {
-  assert.equal(path, join(base, 'IceAgeAutoCompanion', 'DualLoginTest', key))
+  assert.equal(path, join(root, 'IceAgeAutoCompanion', 'DualLoginTest', key))
   assert.equal(options.headless, process.env.ICE_EXPECT_HEADLESS === '1')
   const context = await launch(path, {...options, serviceWorkers:'block'})
   await context.route('**/*', async route => {
