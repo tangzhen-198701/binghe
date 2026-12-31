@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from beacon import board_level, leave_board, quick_button, run_beacon, sample, unchecked
-from daily import Daily, Pause
+from game_packs.sgbh.tasks.beacon.beacon import board_level, leave_board, quick_button, run_beacon, sample, unchecked
+from game_packs.sgbh.tasks.daily.daily import Daily, Pause
 
 
 def canvas(*icons):
@@ -138,13 +138,13 @@ class BeaconTest(unittest.TestCase):
             self.assertTrue(predicate(image))
             return image
 
-        self.enterContext(patch("web_ready.wait_ready", side_effect=ready))
-        self.enterContext(patch("beacon.welcome", return_value=False))
-        self.enterContext(patch("beacon.town_button", side_effect=lambda im: im is self.map))
-        from gameplay import BEACON_MISSIONS
+        self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=ready))
+        self.enterContext(patch("game_packs.sgbh.tasks.beacon.beacon.welcome", return_value=False))
+        self.enterContext(patch("game_packs.sgbh.tasks.beacon.beacon.town_button", side_effect=lambda im: im is self.map))
+        from game_packs.sgbh.policies.gameplay import BEACON_MISSIONS
         self.policy = SimpleNamespace(stamina_reserve=50, beacon_max_assists=60, beacon_quick_actions=True,
                                       beacon_queue_precheck=False, beacon_missions=BEACON_MISSIONS, beacon_continue_missions=True)
-        self.enterContext(patch("beacon.current_rules", return_value=self.policy))
+        self.enterContext(patch("game_packs.sgbh.tasks.beacon.beacon.current_rules", return_value=self.policy))
 
     def test_one_claim_then_two_assists_at_exact_reserve_then_new_claim(self):
         self.policy.beacon_max_assists = 2
@@ -169,7 +169,7 @@ class BeaconTest(unittest.TestCase):
     def test_no_quick_spend_under_level_or_in_preview_or_disabled(self):
         allies = quick_board(self.pin, assist=True)
         for level in (None, 14):
-            with patch("beacon.board_level", return_value=level):
+            with patch("game_packs.sgbh.tasks.beacon.beacon.board_level", return_value=level):
                 d = self.replay(allies, board())
                 run_beacon(d, False)
                 self.assertEqual(d.taps, [(50,260)])
@@ -270,7 +270,7 @@ class BeaconTest(unittest.TestCase):
         d = self.replay(self.pending,card,card,world,world,self.map,after,self.reward,board())
         d.record("烽火台协助")
         d.reader.read.side_effect = lambda im,box,*a: "招抚流民等级21" if box[0]==94 else "60/200"
-        with patch("beacon_missions.world_action",return_value=(237,302)):
+        with patch("game_packs.sgbh.tasks.beacon.beacon_missions.world_action",return_value=(237,302)):
             run_beacon(d,False)
         self.assertIn((237,302),d.taps)
         self.assertTrue(d.has_pending("烽火台协助"))
@@ -317,7 +317,7 @@ class BeaconTest(unittest.TestCase):
                 self.assertEqual(d.taps, [(50, 260), (54, 250), (278, 310)])
 
     def test_stamina_rechecks_malformed_but_not_conflicting_digits(self):
-        from beacon import board_stamina
+        from game_packs.sgbh.tasks.beacon.beacon import board_stamina
         reader = Mock()
         reader.read.side_effect = ["315/200", "3巧/200", "315/200"]
         self.assertEqual(board_stamina(reader, self.pending), 315)
@@ -377,7 +377,7 @@ class BeaconTest(unittest.TestCase):
 
     def test_small_tower_rounding_drift_allows_only_one_retry(self):
         moved = canvas(("tower",33,520),("tower_name",33,545))
-        self.enterContext(patch('beacon.town_button',side_effect=lambda im: im is self.map or im is moved))
+        self.enterContext(patch('game_packs.sgbh.tasks.beacon.beacon.town_button',side_effect=lambda im: im is self.map or im is moved))
         d = self.replay(self.map,*([moved]*10),board())
         run_beacon(d,False)
         self.assertEqual(d.taps,[(32,520),(32,520)])
@@ -387,8 +387,8 @@ class BeaconTest(unittest.TestCase):
         city = self.map.copy()
         overlay = self.map.copy()
         overlay[280:480,100:380] = 255
-        with patch("beacon.town_button", side_effect=lambda im: im is not city), \
-                patch("beacon.exit_city", side_effect=lambda im: (400,805) if im is city else None):
+        with patch("game_packs.sgbh.tasks.beacon.beacon.town_button", side_effect=lambda im: im is not city), \
+                patch("game_packs.sgbh.tasks.beacon.beacon.exit_city", side_effect=lambda im: (400,805) if im is city else None):
             for changed in (city, moved, overlay, self.reward):
                 for count in (9, 10):
                     d = self.replay(*([self.map] * count), changed, self.map)
@@ -436,7 +436,7 @@ class BeaconTest(unittest.TestCase):
                                   (238, 780), (50, 260), (237, 70)])
 
     def test_all_mission_titles_are_read_without_using_event_level_as_target(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         reader = Mock()
         for name in ("征伐流寇", "招抚流民", "讨平山贼", "集结营寨", "特等煤矿", "特等伐木场"):
             reader.read.return_value = name + "·等级21"
@@ -449,7 +449,7 @@ class BeaconTest(unittest.TestCase):
             self.assertIsNone(m.detail(reader, self.pending))
 
     def test_camp_tight_title_requires_two_matching_full_readings(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         reader = Mock()
         reads = {((94,620,186,33),4): "集结营寨等级22"}
         reader.read.side_effect = lambda im,box,s: reads.get((box,s),"集结苣寨等级22")
@@ -461,7 +461,7 @@ class BeaconTest(unittest.TestCase):
             self.assertIsNone(m.detail(reader,self.pending))
 
     def test_mission_level_dropped_last_digit_cannot_change_pending_key(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         reader = Mock()
         reads = {((94,619,255,37),3):"讨平山贼·等级2",
                  ((94,619,255,37),4):"讨平山贼等级22"}
@@ -475,7 +475,7 @@ class BeaconTest(unittest.TestCase):
         self.assertEqual(m.detail(reader,self.pending),("讨平山贼",2))
 
     def test_portal_title_fallback_requires_full_name_and_level(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         reader = Mock()
         for name, box, noise in (
             ("集结营寨", (94,620,220,34), "集营寨等级21"),
@@ -498,7 +498,7 @@ class BeaconTest(unittest.TestCase):
                 return "招抚流民等级21"
             return "50/200" if im is after else "60/200"
         d.reader.read.side_effect = read
-        with patch("beacon_missions.world_action",return_value=(237,302)):
+        with patch("game_packs.sgbh.tasks.beacon.beacon_missions.world_action",return_value=(237,302)):
             run_beacon(d,False)
         self.assertEqual(d.taps,[(50,260),(54,250),(237,302),(32,520),(50,260),(238,780)])
         self.assertFalse(d.has_pending("烽火台军情·招抚流民·21"))
@@ -510,7 +510,7 @@ class BeaconTest(unittest.TestCase):
             return "招抚流民等级21" if box[0]==94 else "60/200"
         d = self.replay(self.pending,card,card,self.map,self.map,self.map,board())
         d.reader.read.side_effect = read
-        with patch("beacon_missions.world_action",return_value=(237,302)):
+        with patch("game_packs.sgbh.tasks.beacon.beacon_missions.world_action",return_value=(237,302)):
             run_beacon(d,False)
         self.assertTrue(d.has_pending(key))
         for reserve,enabled in ((50,True),(51,True),(50,False)):
@@ -524,8 +524,8 @@ class BeaconTest(unittest.TestCase):
             again.confirm(1)
 
     def test_world_controls_require_real_cost_idle_mine_and_victory(self):
-        import beacon_missions as m
-        from quest import reference
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
+        from game_packs.sgbh.tasks.report.quest import reference
         raid = reference("raid9").copy()
         reader = Mock()
         reader.read.return_value = "流寇等级10"
@@ -551,12 +551,12 @@ class BeaconTest(unittest.TestCase):
         self.assertIsNone(m.formation(reader,form,"征伐流寇"))
 
     def test_bandit_duel_hd_requires_both_controls_and_no_campaign_stage(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         d = Mock()
         d.last = canvas()
         d.arena_formation.return_value = False
         d.reader.read.side_effect = lambda im,box,s: "一键上阵" if box[0]==112 else ""
-        with patch("poll_campaign.page",return_value=("配阵",(335,808),(65,807))) as page:
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.page",return_value=("配阵",(335,808),(65,807))) as page:
             self.assertEqual(m.duel_start(d),(335,808))
             d.reader.read.side_effect = lambda im,box,s: "一键上阵" if box[0]==112 else "第40-2关"
             self.assertIsNone(m.duel_start(d))
@@ -567,8 +567,8 @@ class BeaconTest(unittest.TestCase):
             self.assertIsNone(m.duel_start(d))
 
     def test_bandit_card_to_duel_and_claim_without_power_read(self):
-        from quest import reference
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         card = board(("go",54,250))
         world = reference("raid9").copy()
         tile = world[281:323,170:305]
@@ -590,15 +590,15 @@ class BeaconTest(unittest.TestCase):
         self.assertFalse(d.has_pending("烽火台军情·讨平山贼·21"))
 
     def test_load_fused_digits_need_two_consistent_numeric_reads(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         for second, expected in (("600141",600141),("600140",None),("60m41",None)):
             reader = Mock()
             reader.read.side_effect = ["60m41"] * 6 + ["600141",second]
             self.assertEqual(m._amount(reader,None,m.LOAD),expected)
 
     def test_mine_dispatch_direct_and_optional_precheck(self):
-        from quest import reference
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         card = board(("go",54,250))
         world = self.map.copy()
         world[279:316,167:308] = (222,158,45)
@@ -630,7 +630,7 @@ class BeaconTest(unittest.TestCase):
         self.assertNotIn((54,250),full.taps)
 
     def test_direct_rogue_closes_full_queue_after_dispatch_without_retry(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         card = board(("go",54,250))
         offer = canvas()
         d = self.replay(card,card,self.map,offer,offer,self.map)
@@ -655,7 +655,7 @@ class BeaconTest(unittest.TestCase):
         self.assertFalse(d.has_pending("烽火台军情·征伐流寇·22"))
 
     def test_idle_glyph_does_not_accept_blank_or_another_collectors_name(self):
-        from beacon_missions import _mine_idle
+        from game_packs.sgbh.tasks.beacon.beacon_missions import _mine_idle
         reader = Mock()
         reader.read.side_effect = lambda im,box,*a: "采集者" if box[0]==90 else ""
         im = canvas()
@@ -668,7 +668,7 @@ class BeaconTest(unittest.TestCase):
         self.assertFalse(_mine_idle(reader, im))
 
     def test_mine_load_recovers_fused_digits_but_rejects_conflicts(self):
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         reader = Mock()
         reader.read.side_effect = ["480102","48m02","480102"]
         self.assertEqual(m._amount(reader,None,m.LOAD),480102)
@@ -680,8 +680,8 @@ class BeaconTest(unittest.TestCase):
             self.assertEqual(m._amount(reader,None,m.LOAD),expected)
 
     def test_mine_cargo_separate_from_troop_count(self):
-        from quest import reference
-        import beacon_missions as m
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.beacon import beacon_missions as m
         form = reference("daily/33")
         reader = Mock()
         fields = {151:"特等煤矿",5:"军队容量:1691/78400",180:"出征"}
@@ -695,10 +695,10 @@ class BeaconTest(unittest.TestCase):
         self.assertIsNone(m.formation(reader,form,"特等煤矿",180000))
 
     def test_delayed_offline_claim_after_clicking_tower(self):
-        from quest import control, reference
+        from game_packs.sgbh.tasks.report.quest import control, reference
         offline = reference("raidwelcome")
         d = self.replay(self.map,offline,offline,self.map,self.map,board())
-        with patch("beacon.welcome",side_effect=lambda im: im is offline):
+        with patch("game_packs.sgbh.tasks.beacon.beacon.welcome",side_effect=lambda im: im is offline):
             run_beacon(d,False)
         self.assertEqual(d.taps,[(32,520),control(offline,"欢迎"),(32,520)])
 

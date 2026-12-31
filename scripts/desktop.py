@@ -6,7 +6,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root / p) for p in ('packages/core', 'packages/device', 'apps/desktop')]
-from diagnostics import configure
+from infrastructure.diagnostics import configure
 logger = configure(root / 'logs')
 fault_log = (root / 'logs/native-crash.log').open('a', encoding='utf8')
 faulthandler.enable(file=fault_log)

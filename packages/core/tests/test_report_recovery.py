@@ -4,13 +4,13 @@ from unittest.mock import Mock, patch, call
 
 import numpy as np
 
-from quest import (Quest, ReportRetry, read_task, reference, return_to_town,
+from game_packs.sgbh.tasks.report.quest import (Quest, ReportRetry, read_task, reference, return_to_town,
                    town_button, town_queue_check, wait_for_teams)
 
 
 class ReportRecoveryTests(TestCase):
     def setUp(self):
-        from gameplay import rule_session, load_rules
+        from game_packs.sgbh.policies.gameplay import rule_session, load_rules
         from dataclasses import replace
         self.enterContext(rule_session(replace(load_rules(),bandit_confirm_progress=True)))
         self.phone = Mock(mode="background")
@@ -53,13 +53,13 @@ class ReportRecoveryTests(TestCase):
                               self.stop, self.log, recover=recovery, free_slot=True)
 
     def test_guided_search_skips_obstructed_world_drawer(self):
-        from quest import game_sample, guided_search_hint, search_icon
+        from game_packs.sgbh.tasks.report.quest import game_sample, guided_search_hint, search_icon
         self.assertIsNone(guided_search_hint(self.world))
         self.world[364:413,14:42] = game_sample("search_hint")
         self.world[387:443,32:71] = game_sample("guided_search_near")
         self.assertIsNotNone(guided_search_hint(self.world))
         self.assertIsNotNone(search_icon(self.world))
-        with patch("town_queue.scan_town_queues", return_value=(0,4)) as scan:
+        with patch("game_packs.sgbh.navigation.town_queue.scan_town_queues", return_value=(0,4)) as scan:
             recover = town_queue_check(self.phone,self.reader,self.frame,self.tap,self.stop,self.log)
             current,count = recover(self.world)
         self.assertIs(current,self.city)
@@ -75,9 +75,9 @@ class ReportRecoveryTests(TestCase):
                 return None
             self.assertIs(self.image,self.city)
             return (1,4)
-        with patch("town_queue.scan_town_queues",side_effect=scan), \
-             patch("quest.search_panel",side_effect=lambda im: im is sheet), \
-             patch("quest.dismiss_search",side_effect=lambda *a:setattr(self,"image",self.world)) as close:
+        with patch("game_packs.sgbh.navigation.town_queue.scan_town_queues",side_effect=scan), \
+             patch("game_packs.sgbh.tasks.report.quest.search_panel",side_effect=lambda im: im is sheet), \
+             patch("game_packs.sgbh.tasks.report.quest.dismiss_search",side_effect=lambda *a:setattr(self,"image",self.world)) as close:
             recover = town_queue_check(self.phone,self.reader,self.frame,self.tap,self.stop,self.log)
             current,count = recover(self.world)
         close.assert_called_once()
@@ -101,7 +101,7 @@ class ReportRecoveryTests(TestCase):
         def read(reader, image):
             self.assertIs(image, self.world)
             return "1/3"
-        with patch("quest.queue_count",side_effect=read) as count:
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count",side_effect=read) as count:
             result, _ = self.wait()
         self.assertIs(result, self.world)
         self.assertEqual(self.events, [(251,380)])
@@ -112,7 +112,7 @@ class ReportRecoveryTests(TestCase):
                 ("出征队列2",116,275),("点击解锁",116,293)]
         self.image = self.world_open
         self.reader.labels.side_effect = [[("建造队列",38,10)],rows,rows]
-        with patch("quest.queue_count") as count:
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count") as count:
             result, waited = self.wait()
         self.assertIs(result,self.world)
         self.assertFalse(waited)
@@ -145,7 +145,7 @@ class ReportRecoveryTests(TestCase):
         self.reader.labels.return_value = [("建造队列",30,20),("居民献礼",40,250)]
         counts = [""]*4 + ["2/3","2/3"]
         scan = Mock(return_value=True)
-        with patch("quest.queue_count",side_effect=counts) as read:
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count",side_effect=counts) as read:
             result, waited = self.wait(on_wait=scan)
         self.assertTrue(waited)
         self.assertIs(result, reference("raidqueue"))
@@ -176,19 +176,19 @@ class ReportRecoveryTests(TestCase):
             if tab == "主线任务" and box == (12,148,455,40):
                 return "击败5次20级以上的流寇1/5"
             return ""
-        from quest import task_control
+        from game_packs.sgbh.tasks.report.quest import task_control
         def control(im, key):
             if key == "tasks":
                 return task_control(im, key)
             return {"main":(120,743), "close":(449,90)}[key]
         self.reader.read.side_effect = read
-        with patch("quest.task_control",side_effect=control):
+        with patch("game_packs.sgbh.tasks.report.quest.task_control",side_effect=control):
             report = read_task(self.phone,self.reader,self.frame,click,self.stop,self.log,navigate=False)
         self.assertEqual(self.events, [(410,806),(32,691),(120,743),(449,90)])
         self.assertEqual(report, [Quest(20,1,5,"主线任务")])
 
     def test_guided_town_retries_only_on_unchanged_world(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         self.world[387:443,32:71] = game_sample("guided_search_near")
         def tap(x, y, delay):
             self.events.append((x,y))
@@ -222,7 +222,7 @@ class ReportRecoveryTests(TestCase):
         self.assertFalse(self.events)
 
     def test_daily_full_queue_ignores_missing_timers_and_requests_a_fresh_task_list(self):
-        from daily import Daily
+        from game_packs.sgbh.tasks.daily.daily import Daily
         import time
         d = Daily.__new__(Daily)
         d.stop, d.browser, d.reader, d.log = self.stop, self.phone, self.reader, self.log
@@ -230,19 +230,19 @@ class ReportRecoveryTests(TestCase):
         d.frame = Mock(return_value=d.last)
         d.tap = Mock()
         d.queue_deadline = time.monotonic() + 86400
-        with patch("quest.queue_count", side_effect=["3/3","3/3","2/3","2/3"]):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=["3/3","3/3","2/3","2/3"]):
             self.assertIsNone(d.gather_slot())
         self.stop.wait.assert_any_call(5)
         d.tap.assert_not_called()
 
     def test_daily_menu_tracks_vertical_hud_shift(self):
-        from map_controls import daily_point
+        from game_packs.sgbh.vision.map_controls import daily_point
         self.assertEqual(daily_point(np.roll(self.city, -5, axis=0)), (30,450))
         self.assertIsNone(daily_point(self.city//2))
 
     def test_midnight_during_outstanding_dispatch_only_rescans_until_proven(self):
         from datetime import date, timedelta
-        from quest import hunt
+        from game_packs.sgbh.tasks.report.quest import hunt
         from itertools import repeat
         yesterday = date.today() - timedelta(days=1)
         task = dict(name="流寇", limit=20, continuous=True, use_free_slot=True)
@@ -250,11 +250,11 @@ class ReportRecoveryTests(TestCase):
         rules.reason.return_value = ""
         world = reference("raidqueue")
         original = Quest(20, 0, 1, "支线任务")
-        with patch("quest.date") as calendar, patch("quest.read_task") as scan, \
-                patch("quest.queue_count", side_effect=repeat("0/3")), \
-                patch("quest.wait_profile",return_value=world), patch("quest.stamina",return_value=200), \
-                patch("quest.open_search",return_value=world), patch("quest.search_level",return_value=20), \
-                patch("quest.control",return_value=(15,20)):
+        with patch("game_packs.sgbh.tasks.report.quest.date") as calendar, patch("game_packs.sgbh.tasks.report.quest.read_task") as scan, \
+                patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=repeat("0/3")), \
+                patch("game_packs.sgbh.tasks.report.quest.wait_profile",return_value=world), patch("game_packs.sgbh.tasks.report.quest.stamina",return_value=200), \
+                patch("game_packs.sgbh.tasks.report.quest.open_search",return_value=world), patch("game_packs.sgbh.tasks.report.quest.search_level",return_value=20), \
+                patch("game_packs.sgbh.tasks.report.quest.control",return_value=(15,20)):
             calendar.today.return_value = yesterday
             scan.side_effect = [[original], [original], [original._replace(done=1)]]
             def tap(*args):
@@ -268,7 +268,7 @@ class ReportRecoveryTests(TestCase):
         rules.confirm_dispatch.assert_called_once()
 
     def test_a_full_march_queue_does_not_block_other_report_goals(self):
-        from quest import hunt
+        from game_packs.sgbh.tasks.report.quest import hunt
         task = dict(name="流寇", raid3=True, limit=20, continuous=True, use_free_slot=True)
         rules = Mock()
         rules.reason.return_value = ""
@@ -278,7 +278,7 @@ class ReportRecoveryTests(TestCase):
             self.assertIsNotNone(args[7])
             args[7].attempted = True
             return []
-        with patch("quest.read_task", side_effect=read) as scan, patch("quest.queue_count",return_value="3/3") as count:
+        with patch("game_packs.sgbh.tasks.report.quest.read_task", side_effect=read) as scan, patch("game_packs.sgbh.tasks.report.quest.queue_count",return_value="3/3") as count:
             hunt(task,self.phone,rules,self.stop,self.log,lambda:world,
                  lambda *args:True,self.tap,self.assertTrue,self.reader)
         scan.assert_called_once()
@@ -286,8 +286,8 @@ class ReportRecoveryTests(TestCase):
         rules.reserve.assert_not_called()
 
     def test_one_shot_gather_report_scans_before_any_queue_lookup(self):
-        from quest import hunt
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.tasks.report.quest import hunt
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         from dataclasses import replace
         rules = Mock()
         rules.reason.return_value = ""
@@ -295,18 +295,18 @@ class ReportRecoveryTests(TestCase):
             args[7].attempted = True
             return []
         policy = replace(current_rules(),main_objectives=("采集",),train_troops=False)
-        with rule_session(policy), patch("quest.read_task",side_effect=read) as scan, patch("quest.verified_teams") as teams:
+        with rule_session(policy), patch("game_packs.sgbh.tasks.report.quest.read_task",side_effect=read) as scan, patch("game_packs.sgbh.tasks.report.quest.verified_teams") as teams:
             hunt(dict(name="流寇",raid3=True,continuous=False),self.phone,rules,self.stop,self.log,
                  lambda:reference("raid6"),lambda *args:True,self.tap,self.assertTrue,self.reader)
         scan.assert_called_once()
         teams.assert_not_called()
 
     def test_daily_limit_allows_reward_sweep_only(self):
-        from quest import hunt
+        from game_packs.sgbh.tasks.report.quest import hunt
         task = dict(name="流寇", raid3=True, limit=20, continuous=True)
         rules = Mock()
         rules.reason.return_value = "已达每日上限"
-        with patch("quest.read_task",return_value=[]) as scan, patch("quest.verified_teams") as teams:
+        with patch("game_packs.sgbh.tasks.report.quest.read_task",return_value=[]) as scan, patch("game_packs.sgbh.tasks.report.quest.verified_teams") as teams:
             hunt(task,self.phone,rules,self.stop,self.log,self.frame,
                  lambda *args:True,self.tap,self.assertTrue,self.reader)
         scan.assert_called_once()
@@ -316,7 +316,7 @@ class ReportRecoveryTests(TestCase):
         rules.reserve.assert_not_called()
 
     def test_full_world_without_scroll_can_seek_town_report_before_slot_frees(self):
-        from quest import hunt
+        from game_packs.sgbh.tasks.report.quest import hunt
         task = dict(name="流寇", raid3=True, limit=20, continuous=True)
         rules = Mock()
         rules.reason.return_value = ""
@@ -326,8 +326,8 @@ class ReportRecoveryTests(TestCase):
                 self.assertTrue(kwargs["claim_rewards"])
                 return []
             return [Quest(20,1,1)]
-        with patch("quest.read_task",side_effect=read) as scan, \
-                patch("quest.queue_count",side_effect=["3/3","3/3","3/3","2/3","2/3"]):
+        with patch("game_packs.sgbh.tasks.report.quest.read_task",side_effect=read) as scan, \
+                patch("game_packs.sgbh.tasks.report.quest.queue_count",side_effect=["3/3","3/3","3/3","2/3","2/3"]):
             hunt(task,self.phone,rules,self.stop,self.log,self.frame,
                  lambda *args:True,self.tap,self.assertTrue,self.reader)
         self.assertEqual(scan.call_count,2)
@@ -336,8 +336,8 @@ class ReportRecoveryTests(TestCase):
 
     def test_full_queue_claim_preserves_disappearing_pending_objective(self):
         from dataclasses import replace
-        from gameplay import rule_session, load_rules
-        from quest import hunt
+        from game_packs.sgbh.policies.gameplay import rule_session, load_rules
+        from game_packs.sgbh.tasks.report.quest import hunt
         task = dict(name="流寇", raid3=True, limit=20, continuous=True, use_free_slot=True)
         rules = Mock()
         rules.reason.return_value = ""
@@ -361,17 +361,17 @@ class ReportRecoveryTests(TestCase):
         self.stop.wait.side_effect = wait
         # The early shortage probe sees no toast before the victory check.
         self.reader.read.side_effect = ["流寇等级20", *(["推荐战力:2150000"]*6), "流寇等级20","","胜券在握","出征10"]
-        self.enterContext(patch("bandit_formation.minimize",side_effect=ReportRetry("配兵读数变化")))
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.minimize",side_effect=ReportRetry("配兵读数变化")))
         def reinforce(*args):
             self.assertTrue(args[-1](world))
             return world
-        resumed = self.enterContext(patch("bandit_formation.reinforce",side_effect=reinforce))
+        resumed = self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.reinforce",side_effect=reinforce))
         with rule_session(replace(load_rules(),reward_recheck_seconds=30,bandit_confirm_progress=True,bandit_keep_formation=False)), \
-                patch("quest.time.monotonic",side_effect=lambda:clock), patch("quest.read_task",side_effect=read) as scan, \
-                patch("quest.queue_count", side_effect=["1/3","1/3","3/3","2/3","2/3"]), \
-                patch("quest.wait_profile",return_value=world), patch("quest.stamina",return_value=200), \
-                patch("quest.open_search",return_value=world), patch("quest.search_level",return_value=20), \
-                patch("quest.control",return_value=(15,20)):
+                patch("game_packs.sgbh.tasks.report.quest.time.monotonic",side_effect=lambda:clock), patch("game_packs.sgbh.tasks.report.quest.read_task",side_effect=read) as scan, \
+                patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=["1/3","1/3","3/3","2/3","2/3"]), \
+                patch("game_packs.sgbh.tasks.report.quest.wait_profile",return_value=world), patch("game_packs.sgbh.tasks.report.quest.stamina",return_value=200), \
+                patch("game_packs.sgbh.tasks.report.quest.open_search",return_value=world), patch("game_packs.sgbh.tasks.report.quest.search_level",return_value=20), \
+                patch("game_packs.sgbh.tasks.report.quest.control",return_value=(15,20)):
             hunt(task,self.phone,rules,self.stop,self.log,lambda:world,
                  lambda *args:True,Mock(),self.assertTrue,self.reader)
         self.assertEqual(scan.call_count,3)

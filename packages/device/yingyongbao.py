@@ -8,9 +8,7 @@ import sys
 
 import numpy as np
 
-
-def _game_title(title):
-    return "".join(title.split()).replace("：", ":") in {"三国:冰河时代", "三国冰河时代"}
+from sgbh_adapter import game_title as _game_title
 
 
 def _runtime_root():

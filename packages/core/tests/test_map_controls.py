@@ -4,8 +4,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from map_controls import exit_point, report_point, town_point
-from quest import reference
+from game_packs.sgbh.vision.map_controls import exit_point, report_point, town_point
+from game_packs.sgbh.tasks.report.quest import reference
 
 
 class MapControlsTest(unittest.TestCase):
@@ -21,7 +21,7 @@ class MapControlsTest(unittest.TestCase):
 
     def test_region_map_has_a_different_tower_and_no_report(self):
         # The regional map's tower is higher and the caption differs from raid34.
-        source = Path(__file__).resolve().parents[1] / "beacon_assets" / "region_town.png"
+        source = Path(__file__).resolve().parents[1] / "game_packs/sgbh/assets" / "region_town.png"
         tower = cv2.imdecode(np.fromfile(source, np.uint8), 1)
         image = np.full_like(reference("raid34"), (225, 200, 176))
         image[762:826, 386:438] = tower

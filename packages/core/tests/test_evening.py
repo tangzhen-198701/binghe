@@ -1,8 +1,8 @@
 import unittest
 import numpy as np
 
-import quest
-from round_audit import verdict
+from game_packs.sgbh.tasks.report import quest
+from game_packs.sgbh.execution.round_audit import verdict
 
 
 class Evening(unittest.TestCase):
@@ -26,7 +26,7 @@ class Evening(unittest.TestCase):
 
     def test_merged_troop_digits_need_two_clean_readings(self):
         from unittest.mock import Mock
-        from menghuo_poll import troops
+        from game_packs.sgbh.tasks.events.menghuo_poll import troops
         reader = Mock()
         def read(im, box, scale):
             if box[1] == 73:
@@ -42,13 +42,13 @@ class Evening(unittest.TestCase):
 
     def test_guided_busy_training_still_requires_timer_and_correct_camp(self):
         from unittest.mock import Mock,patch
-        from troop_training import busy_button
+        from game_packs.sgbh.tasks.city.troop_training import busy_button
         im = np.zeros((846,476,3),np.uint8)
         im[698:741,248:287] = (200,130,50)
         reader = Mock()
         labels = {151:"正在训练471个步兵校尉",197:"步兵什长",110:"》川练中",282:"06:12:53"}
         reader.read.side_effect = lambda im,box,s:labels.get(box[0],"")
-        with patch("task_guides.near_target",return_value=True):
+        with patch("game_packs.sgbh.vision.task_guides.near_target",return_value=True):
             self.assertEqual(busy_button(reader,im,"步兵营"),(350,718))
             self.assertIsNone(busy_button(reader,im,"弓兵营"))
             labels[282] = "00:00:00"
@@ -59,7 +59,7 @@ class Evening(unittest.TestCase):
         im = quest.reference("raid9").copy()
         im[410:434,85:109] = (206,143,130)
         tap = Mock()
-        with patch("quest.town_button",return_value=True):
+        with patch("game_packs.sgbh.tasks.report.quest.town_button",return_value=True):
             quest.tap_clear_snow(im,tap,97,422)
             self.assertEqual(tap.call_args.args[:2],(97,422))
             im[410:434:2,85:109] = 0
@@ -68,37 +68,37 @@ class Evening(unittest.TestCase):
 
     def test_research_backs_up_after_scrolling_past_the_row(self):
         from unittest.mock import Mock,patch
-        import academy
+        from game_packs.sgbh.tasks.city import academy
         task,phone = Mock(),Mock()
         task.stop.is_set.return_value = task.stop.wait.return_value = False
         task.reader.labels.return_value = [("出征队列",38,337),("同盟捐助",38,263)]
         row = ("研究中",None)
-        with patch("academy.queue_map",return_value="城内"), patch("academy._collapse",return_value=(252,380)), \
-                patch("academy._stable",side_effect=[None,row]):
+        with patch("game_packs.sgbh.tasks.city.academy.queue_map",return_value="城内"), patch("game_packs.sgbh.tasks.city.academy._collapse",return_value=(252,380)), \
+                patch("game_packs.sgbh.tasks.city.academy._stable",side_effect=[None,row]):
             self.assertEqual(academy.find_research_row(task,phone,task.last_image),row)
         phone.request.assert_called_once_with("scrollTown",direction="up")
 
     def test_guided_inventory_zero_is_a_condition_not_an_exchange(self):
         from unittest.mock import Mock,patch
-        import guided_star
+        from game_packs.sgbh.tasks.hero import guided_star
         task,daily,state = Mock(),Mock(),Mock()
         daily.has_pending.return_value = False
         task.reader.read.return_value = "0"
         state.close = (435,100)
         state.shards = (1,120)
-        with patch("guided_star.dialog",return_value=state),patch("guided_star.blue",return_value=True):
+        with patch("game_packs.sgbh.tasks.hero.guided_star.dialog",return_value=state),patch("game_packs.sgbh.tasks.hero.guided_star.blue",return_value=True):
             guided_star.exchange(task,daily,"张飞",state)
         task.click.assert_not_called()
         self.assertEqual(verdict([task.log.call_args.args[0]])[0],"条件不满足")
 
     def test_campaign_exit_requires_both_signals(self):
         from unittest.mock import Mock,patch
-        from poll_campaign import victory_exit
+        from game_packs.sgbh.tasks.events.poll_campaign import victory_exit
         reader = Mock()
         image = np.zeros((846,476,3),np.uint8)
         reader.read.return_value = "点击任意位置退出"
         self.assertIsNone(victory_exit(reader,image))
-        with patch("poll_campaign.victory",return_value=(171,697)):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.victory",return_value=(171,697)):
             self.assertEqual(victory_exit(reader,image),(238,816))
             reader.read.return_value = "下一关"
             self.assertIsNone(victory_exit(reader,image))

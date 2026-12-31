@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from maa.controller import Win32Controller
 
 from device import Phone
+from sgbh_adapter import BROWSER_TITLE
 from maa.toolkit import Toolkit
 
 
@@ -31,7 +32,7 @@ class BrowserWindow(Phone):
         self.api.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
         self.api.EnumWindows(callback, 0)
         if len(found) != 1:
-            raise RuntimeError("请在 Chrome 或 Edge 中仅打开一个标题包含三国冰河时代的窗口，并选中游戏标签页")
+            raise RuntimeError(f"请在 Chrome 或 Edge 中仅打开一个标题包含{BROWSER_TITLE}的窗口，并选中游戏标签页")
         self.hwnd = found[0]
         self.dev = SimpleNamespace(serial=f"PC browser {self.hwnd}")
         if not Toolkit.init_option("."):
@@ -46,7 +47,7 @@ class BrowserWindow(Phone):
         kind = ctypes.create_unicode_buffer(128)
         self.api.GetWindowTextW(hwnd, title, len(title))
         self.api.GetClassNameW(hwnd, kind, len(kind))
-        return ("三国冰河时代" in title.value
+        return (BROWSER_TITLE in title.value
                 and kind.value == "Chrome_WidgetWin_1")
 
     def check(self):

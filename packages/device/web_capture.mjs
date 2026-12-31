@@ -1,8 +1,9 @@
 import { freemem } from 'node:os'
 import { once } from 'node:events'
+import { area } from './sgbh_adapter/web.mjs'
 
 export const viewport = { width: 1200, height: 945 }
-const baseHeight = 846
+const baseHeight = area.height
 
 // Run in the document containing the visible element. Never touch the game's own
 // drawing context. Reject overlays, cleared WebGL buffers and cross-origin pixels.
@@ -320,7 +321,7 @@ export class GameCapture {
       this.ready = false
       throw Error('游戏区域已移动，已拦截操作')
     }
-    const u = (x - 484) / 476, v = (y - 182) / 846
+    const u = (x - area.left) / area.width, v = (y - area.top) / area.height
     if (u < 0 || u >= 1 || v < 0 || v >= 1) throw Error('点击超出游戏画面')
     return [box.x + u * box.width,box.y + v * box.height]
   }

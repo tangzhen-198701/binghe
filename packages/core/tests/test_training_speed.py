@@ -5,14 +5,14 @@ from threading import Event
 
 import numpy as np
 
-from main_task import MainTask
-from report_goals import parse_goal
-from speedups import Item
+from game_packs.sgbh.tasks.report.main_task import MainTask
+from game_packs.sgbh.tasks.report.report_goals import parse_goal
+from game_packs.sgbh.tasks.city.speedups import Item
 from test_troop_training import panel, paste
-from beacon import sample
-from quest import reference
-import training_speed as speed
-import troop_training as train
+from game_packs.sgbh.tasks.beacon.beacon import sample
+from game_packs.sgbh.tasks.report.quest import reference
+from game_packs.sgbh.tasks.city import training_speed as speed
+from game_packs.sgbh.tasks.city import troop_training as train
 
 
 class ReportTraining(unittest.TestCase):
@@ -42,7 +42,7 @@ class ReportTraining(unittest.TestCase):
         self.items = [Item("troop",1,2825,(80,440)),Item("all",1,119,(186,440)),Item("all",60,70,(292,440))]
 
     def test_unreadable_stock_is_not_an_insufficient_reserve(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         task = Mock()
         task.policy.training_speed_reserve_minutes = 500
         for offer,state in ((None,"尝试失败"),((None,[],16186,self.items[1:2]),"条件不满足")):
@@ -140,7 +140,7 @@ class ReportTraining(unittest.TestCase):
             self.assertIsNone(train.training_menu(reader,im,"弓兵营"))
 
     def test_real_tile_brackets_and_middle_use_require_the_matching_total(self):
-        from main_task import safe_use
+        from game_packs.sgbh.tasks.report.main_task import safe_use
         im = np.zeros((846,476,3),np.uint8)
         for key,x,y in (("use",238,624),("gold",90,624),("total",201,513),("cross",445,232)):
             paste(im,reference("build_"+key),x,y)

@@ -4,10 +4,10 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from gameplay import current_rules, rule_session
-from home_actions import home_session, loot_panel, on_entry
-from polling import march_rewards
-from quest import game_sample, reference
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.navigation.home_actions import home_session, loot_panel, on_entry
+from game_packs.sgbh.execution.polling import march_rewards
+from game_packs.sgbh.tasks.report.quest import game_sample, reference
 
 
 def stamp(im, name, x, y):
@@ -61,8 +61,8 @@ class MarchLoot(unittest.TestCase):
     def test_from_town_returns_to_town_after_collecting(self):
         outside = self.d.last
         self.d.last = reference("raid35")
-        with patch("polling.enter_world",return_value=outside) as exit_city, \
-                patch("polling.return_to_town",return_value=self.d.last) as back:
+        with patch("game_packs.sgbh.execution.polling.enter_world",return_value=outside) as exit_city, \
+                patch("game_packs.sgbh.execution.polling.return_to_town",return_value=self.d.last) as back:
             self.replay(panel(),prize(),self.clear)
             exit_city.assert_called_once()
             back.assert_called_once()
@@ -71,7 +71,7 @@ class MarchLoot(unittest.TestCase):
     def test_single_claim_excludes_already_claimed_and_prefers_all(self):
         im = panel()
         im[308:350,350:450] = (0,160,50)
-        with patch("daily.Reader") as reader:
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader") as reader:
             reader.return_value.read.return_value = "领取"
             self.assertEqual(loot_panel(im), ("一键领取",(237,687)))
             im[650:730] = 0

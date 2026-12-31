@@ -11,23 +11,23 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ("packages/core", "packages/device")]
 
-from alliance_daily import alliance_entrance
-from beacon import entrance, locate
+from game_packs.sgbh.tasks.alliance.alliance_daily import alliance_entrance
+from game_packs.sgbh.tasks.beacon.beacon import entrance, locate
 from browser_connection import GameFrame
-from caravan import cart_quality, dispatch_dialog, escort_slots, result_back
-from daily import Reader
-from hero_training import FIRST, detail_level, upgrade_offer
-from main_task import build_timer, building_icon, safe_use, selected, task_source
-from quest import available_world_march, report_title, rows, search_panel
-from recruitment import RecruitmentPage, panel, single
-from report_build import running_speed_button
-from report_goals import parse_goal
-from research import academy_accel
-from resident import first_reply
-from return_path import escape, restore_known
-from speedups import inventory
-from town_queue import queue_map
-from troop_training import training_menu
+from game_packs.sgbh.tasks.caravan.caravan import cart_quality, dispatch_dialog, escort_slots, result_back
+from game_packs.sgbh.tasks.daily.daily import Reader
+from game_packs.sgbh.tasks.hero.hero_training import FIRST, detail_level, upgrade_offer
+from game_packs.sgbh.tasks.report.main_task import build_timer, building_icon, safe_use, selected, task_source
+from game_packs.sgbh.tasks.report.quest import available_world_march, report_title, rows, search_panel
+from game_packs.sgbh.tasks.daily.recruitment import RecruitmentPage, panel, single
+from game_packs.sgbh.tasks.report.report_build import running_speed_button
+from game_packs.sgbh.tasks.report.report_goals import parse_goal
+from game_packs.sgbh.tasks.city.research import academy_accel
+from game_packs.sgbh.tasks.city.resident import first_reply
+from game_packs.sgbh.navigation.return_path import escape, restore_known
+from game_packs.sgbh.tasks.city.speedups import inventory
+from game_packs.sgbh.navigation.town_queue import queue_map
+from game_packs.sgbh.tasks.city.troop_training import training_menu
 
 
 def pixels(path):
@@ -111,11 +111,11 @@ def replay(directory, reader):
 
 def replay_noon(directory, reader):
     """Inspect native game crops only. The taps in recovery() are local assertions."""
-    from alliance_board import dialog, gift_close
-    from gameplay import current_rules
-    from hero_training import GUIDED
-    from report_build import menu
-    from star_upgrade import detail
+    from game_packs.sgbh.tasks.alliance.alliance_board import dialog, gift_close
+    from game_packs.sgbh.policies.gameplay import current_rules
+    from game_packs.sgbh.tasks.hero.hero_training import GUIDED
+    from game_packs.sgbh.tasks.report.report_build import menu
+    from game_packs.sgbh.tasks.hero.star_upgrade import detail
     home = recorded(directory,"001025")
     for stamp in ("115850","120006","120123"):
         image = recorded(directory,stamp)
@@ -126,7 +126,7 @@ def replay_noon(directory, reader):
     print("115421 战败页底部退出")
     if list(directory.glob("frame-20261227-124610-*.png")):
         from types import SimpleNamespace
-        from report_build import centered
+        from game_packs.sgbh.tasks.report.report_build import centered
         recovery(reader,recorded(directory,"124610"),home,("董卓伤害新纪录",(441,286)))
         task = SimpleNamespace(reader=reader,build_target="使节馆舍等级达到22级",is_map=lambda _:False)
         assert centered(task,recorded(directory,"124643")) == (238,400)
@@ -137,35 +137,35 @@ def replay_noon(directory, reader):
         assert not menu(reader,image,"铁矿等级达到22级")
         print(stamp,"已核实使节馆舍加速，排除其他目标")
     if list(directory.glob("frame-20261227-124910-*.png")):
-        from guided_star import guided_slot
-        from hero_training import first_card, is_roster
+        from game_packs.sgbh.tasks.hero.guided_star import guided_slot
+        from game_packs.sgbh.tasks.hero.hero_training import first_card, is_roster
         roster = recorded(directory,"124824")
         assert is_roster(reader,roster) and first_card(roster) == (64,145)
         assert guided_slot(roster) is None
         assert guided_slot(recorded(directory,"124910")) == (2,3)
         print("124824/124910 首张导航及右侧裁切手势")
     if list(directory.glob("frame-20261227-125521-*.png")):
-        from alliance_board import tooltip
-        from beacon import contest_notice
-        from troop_training import busy_button
+        from game_packs.sgbh.tasks.alliance.alliance_board import tooltip
+        from game_packs.sgbh.tasks.beacon.beacon import contest_notice
+        from game_packs.sgbh.tasks.city.troop_training import busy_button
         assert busy_button(reader,recorded(directory,"124940"),"步兵营") == (350,718)
         assert contest_notice(reader,recorded(directory,"125314")) == "未勾选"
         assert tooltip(reader.labels(recorded(directory,"125521")),(106,248)) == "武将装备高级随机宝箱"
         print("124940/125314/125521 在训状态、角逐确认和赠礼前物资")
     if list(directory.glob("frame-20261227-130221-*.png")):
-        from mail_rewards import tab_state
+        from game_packs.sgbh.tasks.daily.mail_rewards import tab_state
         mail = recorded(directory,"130221")
         assert tab_state(mail,0,reader)[::2] == ((395,663),True)
         assert tab_state(mail,1,reader) is None
         print("130221 信函有筛选按钮时识别最右侧领取，排除删除")
     if list(directory.glob("frame-20261227-130551-*.png")):
-        from hero_training import upgrade_block_reason
+        from game_packs.sgbh.tasks.hero.hero_training import upgrade_block_reason
         disabled = recorded(directory,"130551")
         assert detail_level(reader,disabled,FIRST) == 64
         assert not upgrade_offer(reader,disabled) and "经验不足" in upgrade_block_reason(reader,disabled)
         print("130551 首位 64 级，经验余额红色，禁止升级")
     if list(directory.glob("frame-20261227-130723-*.png")):
-        from star_upgrade import dialog as star_dialog
+        from game_packs.sgbh.tasks.hero.star_upgrade import dialog as star_dialog
         state = star_dialog(reader,recorded(directory,"130723"))
         assert state and (state.progress,state.shards,state.button) == (16,(101,45),(238,706))
         print("130723 预览白光不计入已填星格，识别专属碎片 101/45")
@@ -178,8 +178,8 @@ def replay_noon(directory, reader):
         assert dialog(reader,switch) == ("switch",(92,542))
         print("131056 换车提示只选左侧红色取消")
     if (ROOT/"logs/check-418-balance1.png").is_file():
-        from star_upgrade import dialog as star_dialog
-        from hero_training import same_detail
+        from game_packs.sgbh.tasks.hero.star_upgrade import dialog as star_dialog
+        from game_packs.sgbh.tasks.hero.hero_training import same_detail
         for i in range(3):
             after = GameFrame(pixels(ROOT/f"logs/check-418-confirmed-detail{i}.png"))
             assert same_detail(hero,after) and detail(after,GUIDED,guided=True)[0] == 17
@@ -199,11 +199,11 @@ def replay_noon(directory, reader):
 
 def replay_afternoon(directory, reader):
     """Cross-check actual button events and screenshots from the second round."""
-    from alliance_board import alliance_selected, dialog, wagons
-    from beacon import board, board_stamina, completed
-    from beacon_aid import aid_target
-    from beacon_missions import world_action
-    from resident import continuation
+    from game_packs.sgbh.tasks.alliance.alliance_board import alliance_selected, dialog, wagons
+    from game_packs.sgbh.tasks.beacon.beacon import board, board_stamina, completed
+    from game_packs.sgbh.tasks.beacon.beacon_aid import aid_target
+    from game_packs.sgbh.tasks.beacon.beacon_missions import world_action
+    from game_packs.sgbh.tasks.city.resident import continuation
     trace = directory.parent / "verify-three-20261227-133415"
     def shot(stamp):
         path, = trace.glob(stamp+"-*.png")
@@ -248,15 +248,15 @@ def replay_afternoon(directory, reader):
     print("同盟商队双帧换车提示仅点红色取消，复核列表和地图")
     recovery(reader,recorded(directory,"115421"),recorded(directory,"001025"),("战败提示",(238,816)))
     print("11:54:21 旧战败现场两帧退出及模拟回地图")
-    from troop_training import busy_button
+    from game_packs.sgbh.tasks.city.troop_training import busy_button
     training = recorded(directory,"134718")
     assert busy_button(reader,training,"步兵营") == (350,718)
     assert busy_button(reader,training,"骑兵营") is None
     print("13:47:18 核实步兵在训和蓝色加速位置，排除骑兵与立刻完成")
     from types import SimpleNamespace
     import sqlite3
-    import poll_campaign as campaign
-    from gameplay import current_rules
+    from game_packs.sgbh.tasks.events import poll_campaign as campaign
+    from game_packs.sgbh.policies.gameplay import current_rules
     for stamp in ("135153-608008","135154-158620"):
         assert campaign.formation(reader,shot(stamp)) == ("40-2",2680000,2869000,(335,808))
     steps = ("135229-119598","135229-687047","135231-130353","135231-666747",
@@ -272,7 +272,7 @@ def replay_afternoon(directory, reader):
     assert taps == [clicks[s] for s in steps if s in clicks] == [(122,643),(65,804)]
     assert queue_map(shot(steps[-1])) == "城内"
     print("40-2 配阵与实战失败页，核实返回、章节退出、城内和战败保护")
-    from beacon_missions import detail as mission_detail, duel_start
+    from game_packs.sgbh.tasks.beacon.beacon_missions import detail as mission_detail, duel_start
     detail_image = pixels(trace.parent/"verify-three-20261227-135424/135447-273618-exit.png")
     assert mission_detail(reader,detail_image) == ("讨平山贼",22)
     follow = trace.parent/"verify-three-20261227-135622"

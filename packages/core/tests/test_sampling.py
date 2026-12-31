@@ -7,9 +7,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
-import frame_diagnostics as diag
-from sampling import observe, submit_once, verify_once
-from visual_controls import counter
+from infrastructure import frame_diagnostics as diag
+from infrastructure.sampling import observe, submit_once, verify_once
+from game_packs.sgbh.vision.visual_controls import counter
 
 
 class Sampling(unittest.TestCase):

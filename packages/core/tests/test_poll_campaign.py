@@ -4,10 +4,10 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import poll_campaign as campaign
-from daily import Pause
-from gameplay import current_rules, rule_session
-from quest import game_sample
+from game_packs.sgbh.tasks.events import poll_campaign as campaign
+from game_packs.sgbh.tasks.daily.daily import Pause
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.report.quest import game_sample
 
 
 def canvas():
@@ -289,13 +289,13 @@ class Campaign(unittest.TestCase):
     def test_no_repeat_when_control_stays_unchanged(self):
         self.d.last = "manual"
         self.trans = {"manual":["manual","manual"]}
-        with patch("poll_campaign.time.monotonic",side_effect=[0,1,2,3,121]), self.assertRaises(Pause):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.time.monotonic",side_effect=[0,1,2,3,121]), self.assertRaises(Pause):
             campaign.battle(self.d)
         self.assertEqual(self.taps, [("manual",441,535),("manual",441,586)])
 
     def test_already_set_or_unrecognized_prompt_does_not_click(self):
         self.d.last = "ready"
-        with patch("poll_campaign.time.monotonic",side_effect=[0,1,121]), self.assertRaises(Pause):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.time.monotonic",side_effect=[0,1,121]), self.assertRaises(Pause):
             campaign.battle(self.d)
         self.assertFalse(self.taps)
         with self.assertRaises(Pause):

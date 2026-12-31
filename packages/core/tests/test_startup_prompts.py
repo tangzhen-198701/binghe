@@ -10,12 +10,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-from daily import Pause
-from extra_tasks import prepare_start
-from gameplay import current_rules, rule_session
-from hero_walk import scan_account
-from quest import ReportRetry, reference
-from startup_prompts import StartupPrompts, notice
+from game_packs.sgbh.tasks.daily.daily import Pause
+from game_packs.sgbh.tasks.treasure.extra_tasks import prepare_start
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.hero.hero_walk import scan_account
+from game_packs.sgbh.tasks.report.quest import ReportRetry, reference
+from game_packs.sgbh.navigation.startup_prompts import StartupPrompts, notice
 from test_beacon import canvas
 from test_caravan import Replay
 
@@ -61,11 +61,11 @@ class StartupTests(TestCase):
         self.assertIs(d.last,self.city)
 
     def enter_scan(self, d, **options):
-        from plan_executor import TaskExecutor
+        from game_packs.sgbh.execution.plan_executor import TaskExecutor
         executor = TaskExecutor(SimpleQueue(), profiles=Path("."), vision=None)
         turn = SimpleNamespace(blocked=False)
         d.stop.wait = lambda _: False
-        with patch("rotation.hero_turn", turn, create=True), \
+        with patch("scheduler.rotation.hero_turn", turn, create=True), \
                 patch.object(executor, "daily_session", return_value=nullcontext(d)), \
                 patch.object(executor, "restore_map"):
             executor.execute_plan(SimpleNamespace(mode="background"), [], None, 0, **options)
@@ -89,13 +89,13 @@ class StartupTests(TestCase):
     def test_startup_and_hero_scan_share_one_welcome_claim(self):
         welcome = reference("raidwelcome")
         d = self.replay(welcome, welcome, self.city, self.city, welcome, welcome, self.city)
-        with patch("startup_prompts.failure"), self.assertRaises(Pause):
+        with patch("game_packs.sgbh.navigation.startup_prompts.failure"), self.assertRaises(Pause):
             self.enter_scan(d)
         self.assertEqual(d.taps, [(235,659)])
 
     def test_refresh_after_scan_timeout_does_not_replay_welcome_in_new_session(self):
         from browser_connection import CaptureTimeout
-        from plan_executor import TaskExecutor
+        from game_packs.sgbh.execution.plan_executor import TaskExecutor
         welcome = reference("raidwelcome")
         executor = TaskExecutor(SimpleQueue(), profiles=Path("."), vision=None)
         for after_click in ((), (self.city,)):
@@ -109,9 +109,9 @@ class StartupTests(TestCase):
                 recovery = self.replay(welcome, welcome, self.city)
                 sessions = [nullcontext(start), nullcontext(recovery)]
                 turn = SimpleNamespace(blocked=False)
-                with patch("rotation.hero_turn", turn, create=True), \
+                with patch("scheduler.rotation.hero_turn", turn, create=True), \
                         patch.object(executor, "daily_session", side_effect=sessions), \
-                        patch("startup_prompts.failure"), self.assertRaises(Pause):
+                        patch("game_packs.sgbh.navigation.startup_prompts.failure"), self.assertRaises(Pause):
                     executor.execute_plan(start.browser, [], None, 0)
                 self.assertEqual(start.taps, [(235,659)])
                 self.assertEqual(recovery.taps, [])
@@ -181,6 +181,6 @@ class StartupTests(TestCase):
             StartupPrompts(d).capture()
             self.assertFalse(d.taps)
         d = self.replay(self.claim,self.claim,self.claim,self.claim)
-        with patch("startup_prompts.failure"), self.assertRaises(Pause):
+        with patch("game_packs.sgbh.navigation.startup_prompts.failure"), self.assertRaises(Pause):
             StartupPrompts(d).capture()
         self.assertEqual(d.taps, [(238,560)])

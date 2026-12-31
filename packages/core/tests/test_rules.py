@@ -1,6 +1,6 @@
 import unittest
 
-from engine import Rules
+from game_packs.sgbh.execution.engine import Rules
 
 
 class TestRules(unittest.TestCase):

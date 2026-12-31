@@ -5,8 +5,8 @@ from uuid import uuid4
 sys.path[:0] = ['packages/core','packages/device']
 from browser_connection import BrowserConnection, PageCrashed, PageLoading
 from device import Vision
-from runner import Rules, cycle
-from gameplay import load_rules, rule_session
+from game_packs.sgbh.execution.runner import Rules, cycle
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session
 
 import queue
 from types import SimpleNamespace

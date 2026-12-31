@@ -6,10 +6,10 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import hero_walk as walk
-from hero_plan import Turn, empty, read_plan, save_plan, validate, write
-from quest import ReportRetry
-from star_upgrade import Dialog
+from game_packs.sgbh.tasks.hero import hero_walk as walk
+from game_packs.sgbh.tasks.hero.hero_plan import Turn, empty, read_plan, save_plan, validate, write
+from game_packs.sgbh.tasks.report.quest import ReportRetry
+from game_packs.sgbh.tasks.hero.star_upgrade import Dialog
 
 
 class HeroPlanTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class HeroPlanTests(unittest.TestCase):
         def other_save(_):
             path.write_text(json.dumps(newer),encoding="utf-8")
         with patch.object(Path,"replace",side_effect=PermissionError("locked")) as replace, \
-             patch("hero_plan.time.sleep",side_effect=other_save), self.assertRaisesRegex(ValueError,"方案已变化"):
+             patch("game_packs.sgbh.tasks.hero.hero_plan.time.sleep",side_effect=other_save), self.assertRaisesRegex(ValueError,"方案已变化"):
             save_plan(self.folder,self.plan)
         replace.assert_called_once()
         self.assertEqual(read_plan(self.folder),newer)
@@ -197,7 +197,7 @@ class HeroPlanTests(unittest.TestCase):
                 self.assertIsNone(state.button)
 
     def test_scan_stops_before_two_dim_cards_only_after_verifying_grid(self):
-        from hero_roster import Card
+        from game_packs.sgbh.tasks.hero.hero_roster import Card
         cards = [Card((64,147),"史诗","吴","弓兵"),Card((180,147),"传奇","群","骑兵")]
         self.frame[70:200,:230] = 230
         self.frame[70:200,242:465:2] = 145
@@ -243,7 +243,7 @@ class HeroPlanTests(unittest.TestCase):
                 patch.object(walk.star,"header",return_value=state.close), \
                 patch.object(walk.star,"same_detail",return_value=True), \
                 patch.object(walk.star,"detail",side_effect=[None,(20,(383,522)),(20,(383,522))]), \
-                patch.object(walk,"modal_matches",return_value=True),patch("poll_campaign.campaign_state"):
+                patch.object(walk,"modal_matches",return_value=True),patch("game_packs.sgbh.tasks.events.poll_campaign.campaign_state"):
             self.assertTrue(walk.star.submit(self.task,self.daily,"潘凤",state,original=self.frame))
         self.assertEqual([c.args[0] for c in self.task.click.call_args_list],
                          [state.button,(238,803),state.close])
@@ -256,7 +256,7 @@ class HeroPlanTests(unittest.TestCase):
 
     def test_managed_task_entry_never_falls_back_to_first_card(self):
         turn=Turn(self.folder,self.log)
-        with patch("hero_plan.active",return_value=turn),patch.object(walk,"active",return_value=turn):
+        with patch("game_packs.sgbh.tasks.hero.hero_plan.active",return_value=turn),patch.object(walk,"active",return_value=turn):
             walk.MainTask.hero(self.task,1,70)
             walk.guide.promote(self.task,self.daily,4)
             self.task.click.assert_not_called()

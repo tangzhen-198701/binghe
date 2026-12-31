@@ -1,7 +1,7 @@
 import threading
 import unittest
 
-from runner import *
+from game_packs.sgbh.execution.runner import *
 
 
 class Fake:
@@ -27,7 +27,7 @@ class Replay(unittest.TestCase):
         from pathlib import Path
         import sqlite3
         from tempfile import TemporaryDirectory
-        from quest import Quest
+        from game_packs.sgbh.tasks.report.quest import Quest
         path = Path(self.enterContext(TemporaryDirectory())) / "runs.db"
         goal = Quest(18, 17, 40, "支线任务", "以上")
         first = DesktopRules(path)
@@ -57,7 +57,7 @@ class Replay(unittest.TestCase):
 
     def test_plan_reuses_rules_and_pending_march_and_waits_between_whole_rounds(self):
         from unittest.mock import Mock, patch
-        from quest import Quest
+        from game_packs.sgbh.tasks.report.quest import Quest
         stop = Mock()
         stop.is_set.return_value = False
         stop.wait.side_effect = [False, True]
@@ -70,7 +70,7 @@ class Replay(unittest.TestCase):
             self.assertIs(state.pending, None if number == 1 else pending)
             state.pending = pending
             events.append("next")
-        with patch("runner.cycle", side_effect=lambda *args: events.append("report")) as step:
+        with patch("game_packs.sgbh.execution.runner.cycle", side_effect=lambda *args: events.append("report")) as step:
             run_task_plan(task,self.p,self.p,":memory:",stop,Mock(),run_round,interval=60)
         self.assertEqual(events, [1,"report","next",2,"report","next"])
         self.assertEqual([c.args[0] for c in stop.wait.call_args_list],[60,60])
@@ -80,7 +80,7 @@ class Replay(unittest.TestCase):
 
     def test_plan_can_finish_after_one_pass_without_polling(self):
         from dataclasses import replace
-        from gameplay import load_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import load_rules, rule_session
         from unittest.mock import Mock
         stop, run_round = Mock(), Mock()
         stop.is_set.return_value = False
@@ -94,7 +94,7 @@ class Replay(unittest.TestCase):
         rules = Mock()
         phone = Mock(mode="background")
         task = dict(self.tasks[0], name="流寇", paid=True, raid3=True)
-        with patch("rogue.run_rogue") as run:
+        with patch("game_packs.sgbh.tasks.world.rogue.run_rogue") as run:
             rules.reason.return_value = "已达每日上限"
             cycle([task],phone,self.p,rules,self.stop,Mock(),False)
             self.assertTrue(run.call_args.args[0]["rewards_only"])
@@ -111,7 +111,7 @@ class Replay(unittest.TestCase):
         stop = Mock()
         stop.is_set.return_value = False
         stop.wait.side_effect = [False, True]
-        with patch("runner.cycle", return_value=True) as step:
+        with patch("game_packs.sgbh.execution.runner.cycle", return_value=True) as step:
             run_report({}, self.p, self.p, ":memory:", stop, Mock(), preview=False, scan=False, interval=300)
         self.assertEqual(step.call_count, 2)
         self.assertEqual([c.args[0] for c in stop.wait.call_args_list], [300,300])

@@ -8,11 +8,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from cultivation import Preferences
-from daily import Daily
-from equipment import improve, materials
-from gameplay import current_rules
-from report_goals import parse_goal
+from game_packs.sgbh.policies.cultivation import Preferences
+from game_packs.sgbh.tasks.daily.daily import Daily
+from game_packs.sgbh.tasks.hero.equipment import improve, materials
+from game_packs.sgbh.policies.gameplay import current_rules
+from game_packs.sgbh.tasks.report.report_goals import parse_goal
 
 
 def lines(*texts):
@@ -21,7 +21,7 @@ def lines(*texts):
 
 class EquipmentTests(TestCase):
     def test_wear_retry_needs_matching_captions_color_and_no_prompt(self):
-        from equipment import _labels, _wear_button
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _wear_button
         reader = self.task.reader
         reader.labels.return_value = [("自动穿戴",324,717)]
         reader.read.return_value = "全部脱下"
@@ -34,7 +34,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_wear_button(self.image,_labels(reader,self.image)))
 
     def test_forge_button_recovery_does_not_turn_epic_into_legendary(self):
-        from equipment import _labels, _point, _item
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _point, _item
         self.named_gear()
         reader = self.task.reader
         reader.labels.return_value = [v for v in self.data["named"] if v[0] not in ("传奇","锻造")]
@@ -48,7 +48,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_point(_labels(reader,self.image),"传奇"))
 
     def test_tile_plus_requires_explicit_cross_and_no_conflicting_number(self):
-        from equipment import _tile_level
+        from game_packs.sgbh.tasks.hero.equipment import _tile_level
         reader = self.task.reader
         reader.read.return_value = "25"
         self.assertIsNone(_tile_level(reader,self.image))
@@ -59,7 +59,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_tile_level(reader,self.image))
 
     def test_ambiguous_epic_name_needs_full_corroboration(self):
-        from equipment import _tile_name
+        from game_packs.sgbh.tasks.hero.equipment import _tile_name
         reader = self.task.reader
         reader.read.side_effect = ["六台战靴","六台战靴","六合战靴","六合战靴"]
         self.assertEqual(_tile_name(reader,self.image,True),"六合战靴")
@@ -69,7 +69,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_tile_name(reader,self.image,True))
 
     def test_merged_epic_title_also_needs_local_confirmation(self):
-        from equipment import _labels, _item
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _item
         reader = self.task.reader
         reader.labels.return_value = [("装备详情",237,177),("+22六台战靴",136,220),
                                       ("史诗",133,241),("脱下",408,223),("更换",405,264)]
@@ -81,7 +81,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_item(_labels(reader,self.image),goal))
 
     def test_fill_recovery_ignores_dimmed_button_and_prompt(self):
-        from equipment import _labels, _panel
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _panel
         self.named_gear()
         reader = self.task.reader
         reader.labels.return_value = [v for v in self.data["preview"] if v[0]!="自动填充"]
@@ -94,7 +94,7 @@ class EquipmentTests(TestCase):
         self.assertIsNone(_panel(_labels(reader,self.image),"强化"))
 
     def setUp(self):
-        self.furnace = self.enterContext(patch("building_memory.furnace_level",return_value=15))
+        self.furnace = self.enterContext(patch("game_packs.sgbh.tasks.city.building_memory.furnace_level",return_value=15))
         self.prefs = Preferences(("貂蝉","赵云"),True,False)
         self.task = Mock(preferences=self.prefs, policy=current_rules())
         self.task.stop.is_set.return_value = False
@@ -116,11 +116,11 @@ class EquipmentTests(TestCase):
         for page, action, level in [("up", "强化", 20), ("forged", "锻造", 3)]:
             self.data[page] = self.data[action].copy()
             self.data[page][2] = (f"{action}等级{level}",208,260)
-        self.enterContext(patch("equipment.training.is_hero", return_value=True))
-        self.enterContext(patch("equipment.training.detail_level", return_value=59))
-        self.slots = self.enterContext(patch("gear_icons.red_slots", return_value=[(82,535)]))
-        self.badge = self.enterContext(patch("gear_icons.red_button", return_value=False))
-        self.enterContext(patch("gear_icons.close_corner", return_value=(436,150)))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.equipment.training.is_hero", return_value=True))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.equipment.training.detail_level", return_value=59))
+        self.slots = self.enterContext(patch("game_packs.sgbh.vision.gear_icons.red_slots", return_value=[(82,535)]))
+        self.badge = self.enterContext(patch("game_packs.sgbh.vision.gear_icons.red_button", return_value=False))
+        self.enterContext(patch("game_packs.sgbh.vision.gear_icons.close_corner", return_value=(436,150)))
         self.image = np.zeros((846,476,3), np.uint8)
         self.image[680:736,278:426] = (35,180,65)
         self.image[623:680,267:436] = (35,180,65)
@@ -133,18 +133,18 @@ class EquipmentTests(TestCase):
         return [c.args[0] for c in self.task.click.call_args_list]
 
     def ordered(self):
-        from hero_plan import Turn, empty
+        from game_packs.sgbh.tasks.hero.hero_plan import Turn, empty
         turn = Turn(Path(self.enterContext(TemporaryDirectory())), self.task.log)
         turn.plan = dict(empty(), version=7, enhance=["q", "d"], forge=["d", "q"])
         turn.roster["heroes"] = [dict(id="d", name="貂蝉"), dict(id="q", name="小乔")]
-        self.enterContext(patch("hero_plan.active", return_value=turn))
-        self.enterContext(patch("hero_walk.roster"))
-        self.enterContext(patch("hero_walk.first"))
-        self.enterContext(patch("hero_walk.stable", return_value=(62,818)))
-        self.seek = self.enterContext(patch("hero_walk.seek", return_value=(self.image, None)))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_plan.active", return_value=turn))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_walk.roster"))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_walk.first"))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_walk.stable", return_value=(62,818)))
+        self.seek = self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_walk.seek", return_value=(self.image, None)))
         def identify(im, rows):
             return self.seek.call_args.args[-1] if im is self.image else None
-        self.enterContext(patch("hero_walk.identify", side_effect=identify))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.hero_walk.identify", side_effect=identify))
         self.task.frame.return_value = np.zeros_like(self.image)
         return turn
 
@@ -153,7 +153,7 @@ class EquipmentTests(TestCase):
         enhance = parse_goal("进行装备强化1次0/1")
         forge = parse_goal("装备锻造1次0/1")
         turn.plan["wait_forge"] = True
-        with patch("equipment._improve_hero", side_effect=["short","submitted","short"]) as act:
+        with patch("game_packs.sgbh.tasks.hero.equipment._improve_hero", side_effect=["short","submitted","short"]) as act:
             for goal in (enhance, enhance, forge, forge):
                 improve(self.task, self.history, goal)
         self.assertEqual([(c.args[3], c.args[-1]) for c in act.call_args_list],
@@ -163,12 +163,12 @@ class EquipmentTests(TestCase):
         self.assertFalse(turn.blocked)
 
     def test_no_order_no_wear_and_ambiguous_result_stops_turn(self):
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         turn = self.ordered()
         turn.plan["enhance"] = []
         improve(self.task, self.history, parse_goal("进行装备强化1次0/1"))
         self.task.frame.assert_not_called()
-        with patch("equipment._improve_hero", return_value="uncertain") as act:
+        with patch("game_packs.sgbh.tasks.hero.equipment._improve_hero", return_value="uncertain") as act:
             with self.assertRaises(ReportRetry):
                 improve(self.task, self.history, parse_goal("装备锻造1次0/1"))
             self.assertTrue(turn.blocked)
@@ -220,7 +220,7 @@ class EquipmentTests(TestCase):
         self.task.click.assert_not_called()
 
     def test_wearer_must_match_before_wear(self):
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         turn = self.ordered()
         self.task.frame.side_effect = [np.zeros_like(self.image), self.image, self.image.copy()]
         self.task.reader.labels.side_effect = [self.data[p] for p in ("hero","worn","worn")]
@@ -233,7 +233,7 @@ class EquipmentTests(TestCase):
         self.slots.return_value = []
         self.assertEqual(self.replay(), [(427,820),(350,706)])
         self.task.click.reset_mock()
-        with patch("equipment.training.is_hero", return_value=False):
+        with patch("game_packs.sgbh.tasks.hero.equipment.training.is_hero", return_value=False):
             self.task.select_card.return_value = None
             self.assertEqual(self.replay(), [])
         self.image[680:736] = 128
@@ -420,7 +420,7 @@ class EquipmentTests(TestCase):
         self.assertEqual(self.history.db.execute("SELECT state FROM actions").fetchone(),("cancelled",))
 
     def test_digit_and_item_merged_with_art_on_native_canvas(self):
-        from equipment import _labels, _level, _item
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _level, _item
         self.named_gear()
         self.task.reader.labels.return_value = [("@428麒须锦鍪",122,220)]+[
             row for row in self.data["named"] if row[0]!="麒须锦盔"]
@@ -431,7 +431,7 @@ class EquipmentTests(TestCase):
             self.assertEqual(_level(result,"强化"),28)
 
     def test_missing_enhance_text_requires_two_local_reads_and_button(self):
-        from equipment import _labels, _point
+        from game_packs.sgbh.tasks.hero.equipment import _labels, _point
         self.named_gear()
         self.task.reader.labels.return_value = self.data["preview"][:-1]+[("强倦",312,671)]
         for reads,expected in [(["强化","强倦"],None),(["强化","强化"],(310,671))]:
@@ -447,7 +447,7 @@ class EquipmentTests(TestCase):
             np.array([[[hue,180,220]]],np.uint8),cv2.COLOR_HSV2BGR)[0,0]
 
     def test_selected_epic_is_rejected_before_submission(self):
-        from gear_icons import selected_materials
+        from game_packs.sgbh.vision.gear_icons import selected_materials
         for x,h in ((95,107),(180,107),(264,133)):
             self.mark_fodder(x,h)
         self.assertEqual(selected_materials(self.image),("稀有","稀有","史诗"))
@@ -457,7 +457,7 @@ class EquipmentTests(TestCase):
         self.assertEqual(self.history.count("装备强化"),0)
 
     def test_icon_preview_requires_level_change_and_selected_materials(self):
-        from equipment import _filled_preview
+        from game_packs.sgbh.tasks.hero.equipment import _filled_preview
         before = (21,self.image[433:632,39:439].copy())
         self.image[250:270,380:397] = (85,205,142)
         self.task.reader.read.return_value = "2122"

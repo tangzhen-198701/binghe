@@ -11,9 +11,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "packages" / name) for name in ("core", "device")]
-import alliance_daily as alliance
+from game_packs.sgbh.tasks.alliance import alliance_daily as alliance
 from browser_connection import GameFrame
-from daily import Daily, Reader
+from game_packs.sgbh.tasks.daily.daily import Daily, Reader
 
 # These are local fixture names, never data for a live account.
 SEQUENCE = """231937 000254 000256 000257 000258 000259 000301 000302 000303 000305
@@ -58,7 +58,7 @@ def replay(directory, reader, width):
         run.frame = capture
         run.tap = tap
         with (closing(run.db), patch.object(alliance, "rally_due", return_value=False),
-              patch.object(alliance, "daily_entry"), patch("frame_diagnostics.enabled",return_value=False)):
+              patch.object(alliance, "daily_entry"), patch("infrastructure.frame_diagnostics.enabled",return_value=False)):
             alliance.run_alliance(run, False, ["捐助同盟科技"])
             paid = clicks[3:23]
             if (len(clicks) != 26 or not all(340<=x<=355 and 675<=y<=684 for x,y in paid)

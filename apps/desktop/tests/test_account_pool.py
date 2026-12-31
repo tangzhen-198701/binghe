@@ -9,7 +9,7 @@ import app
 import account_logs
 import account_pool
 import rotation_panel
-from rotation import Rotation
+from scheduler.rotation import Rotation
 
 
 class AccountPanelTests(unittest.TestCase):
@@ -122,7 +122,7 @@ class AccountPanelTests(unittest.TestCase):
         import sqlite3
         from contextlib import closing
         import account_worker
-        from gameplay import WORK_POLL, HEAL_POLL, load_rules
+        from game_packs.sgbh.policies.gameplay import WORK_POLL, HEAL_POLL, load_rules
 
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "profiles" / "accounts" / "A"
@@ -134,8 +134,8 @@ class AccountPanelTests(unittest.TestCase):
                        polling=dict(items=[WORK_POLL, HEAL_POLL], alliance=False), overrides={})
             messages = []
             with patch.object(account_worker, "BASE", Path(tmp)), patch.dict(os.environ, ICE_ROTATION_KEY="A"), \
-                    patch("diagnostics.configure"), patch("rotation.account_state"), \
-                    patch("poll_clock.time") as clock, patch("browser_connection.BrowserConnection") as chrome, \
+                    patch("infrastructure.diagnostics.configure"), patch("scheduler.rotation.account_state"), \
+                    patch("game_packs.sgbh.execution.poll_clock.time") as clock, patch("browser_connection.BrowserConnection") as chrome, \
                     patch.object(account_worker.Events, "put", side_effect=messages.append):
                 clock.time.return_value = 2800
                 account_worker.run(job)
@@ -168,13 +168,13 @@ class AccountPanelTests(unittest.TestCase):
             child.stdin.close.assert_called_once()
 
     def test_report_and_poll_yield_after_one_round(self):
-        from plan_executor import TaskExecutor
+        from game_packs.sgbh.execution.plan_executor import TaskExecutor
         with tempfile.TemporaryDirectory() as tmp:
             runner = TaskExecutor(Mock(), profiles=tmp, vision=Mock())
             runner.polling_step = Mock()
             phone = Mock(mode="offline")
-            with patch("runner.cycle") as cycle, patch("runner.PollTimer.standalone", side_effect=AssertionError), \
-                    patch("runner._wait_between_reports", side_effect=AssertionError):
+            with patch("game_packs.sgbh.execution.runner.cycle") as cycle, patch("game_packs.sgbh.execution.runner.PollTimer.standalone", side_effect=AssertionError), \
+                    patch("game_packs.sgbh.execution.runner._wait_between_reports", side_effect=AssertionError):
                 runner.execute_plan(phone, [("任务奏报", ())], {"enabled": True}, 60, single_round=True)
                 cycle.assert_called_once()
                 runner.execute_plan(phone, [], None, 60, polling={"items": ["信函"]}, single_round=True)

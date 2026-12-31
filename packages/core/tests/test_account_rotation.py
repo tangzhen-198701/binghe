@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import rotation
-from rotation import Rotation, rotate, account_key
+from scheduler import rotation
+from scheduler.rotation import Rotation, rotate, account_key
 
 
 class RotationTests(unittest.TestCase):
@@ -62,8 +62,8 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(peaks, [1, 2, 2])
 
     def test_account_state_isolates_nested_database_writes(self):
-        from building_memory import remember
-        from daily import Daily
+        from game_packs.sgbh.tasks.city.building_memory import remember
+        from game_packs.sgbh.tasks.daily.daily import Daily
         with tempfile.TemporaryDirectory() as tmp:
             for key in ("A", "B"):
                 root = Path(tmp) / key

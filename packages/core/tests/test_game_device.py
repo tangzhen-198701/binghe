@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from daily import Daily, Pause
+from game_packs.sgbh.tasks.daily.daily import Daily, Pause
 
 
 class GameDeviceTests(TestCase):
@@ -38,7 +38,7 @@ class GameDeviceTests(TestCase):
         self.device.mode = "background"
         frame = GameFrame(np.zeros((1280,720,3), np.uint8))
         self.device.capture_game.side_effect = [PageLoading("加载中"), frame]
-        with patch("daily.time.sleep"):
+        with patch("game_packs.sgbh.tasks.daily.daily.time.sleep"):
             self.assertIs(self.daily.frame(), frame)
         self.assertEqual(self.device.capture_game.call_count, 2)
         self.device.click_game.side_effect = RuntimeError("区域已移动")

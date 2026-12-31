@@ -5,16 +5,16 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from main_task import MainTask, allowed, enabled, objective
-from speedups import Item, inventory, plan, usable, remaining_seconds
-from quest import reference
+from game_packs.sgbh.tasks.report.main_task import MainTask, allowed, enabled, objective
+from game_packs.sgbh.tasks.city.speedups import Item, inventory, plan, usable, remaining_seconds
+from game_packs.sgbh.tasks.report.quest import reference
 
 
 class MainTests(unittest.TestCase):
     def setUp(self):
         # Keep old sample inventories under a custom 500-minute policy.
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         self.enterContext(rule_session(replace(current_rules(),build_speed_reserve_minutes=500)))
 
     def test_objectives(self):
@@ -26,7 +26,7 @@ class MainTests(unittest.TestCase):
         self.assertIsNone(objective("击败40次17级以上的流寇"))
 
     def test_stock(self):
-        from speedups import SAMPLES
+        from game_packs.sgbh.tasks.city.speedups import SAMPLES
         image = np.zeros((700,476,3),np.uint8)
         for i,kind in enumerate(SAMPLES):
             for j,m in enumerate((1,60)):
@@ -53,7 +53,7 @@ class MainTests(unittest.TestCase):
         self.assertFalse(enabled(reference("main_disabled"),(20,20)))
 
     def test_power_integer_requires_compact_glyphs_and_unit(self):
-        from main_task import power
+        from game_packs.sgbh.tasks.report.main_task import power
         im = np.zeros((50,180,3),np.uint8)
         read = Mock()
         read.read.return_value = "249万"
@@ -80,12 +80,12 @@ class MainTests(unittest.TestCase):
             task = MainTask(Mock(),lambda: next(frames),tap,Event(),Mock(),300,Mock())
             def find(im,key):
                 return (key,0) if key in im.split() else None
-            with patch("main_task.icon",side_effect=find), patch("poll_campaign.formation",side_effect=[(None,*p,("start",0)) for p in readings]), \
-                    patch("poll_campaign.stage",return_value=None), patch("poll_campaign.page", return_value=("关卡",(243,811),(65,803))), \
-                    patch("poll_campaign.reward_action",side_effect=lambda reader,im: ("继续",("next",0)) if im=="next" else None), \
-                    patch("poll_campaign.chest",side_effect=lambda im:find(im,"chest")), \
-                    patch("poll_campaign.reward_panel",return_value=("领取",("claim",0))), \
-                    patch("poll_campaign.chapter_prize",return_value=None):
+            with patch("game_packs.sgbh.tasks.report.main_task.icon",side_effect=find), patch("game_packs.sgbh.tasks.events.poll_campaign.formation",side_effect=[(None,*p,("start",0)) for p in readings]), \
+                    patch("game_packs.sgbh.tasks.events.poll_campaign.stage",return_value=None), patch("game_packs.sgbh.tasks.events.poll_campaign.page", return_value=("关卡",(243,811),(65,803))), \
+                    patch("game_packs.sgbh.tasks.events.poll_campaign.reward_action",side_effect=lambda reader,im: ("继续",("next",0)) if im=="next" else None), \
+                    patch("game_packs.sgbh.tasks.events.poll_campaign.chest",side_effect=lambda im:find(im,"chest")), \
+                    patch("game_packs.sgbh.tasks.events.poll_campaign.reward_panel",return_value=("领取",("claim",0))), \
+                    patch("game_packs.sgbh.tasks.events.poll_campaign.chapter_prize",return_value=None):
                 task.campaign()
             self.assertEqual([c.args[0] for c in tap.call_args_list],
                              ["chest","claim","next","fight"] + (["start","next"] if starts else []))
@@ -94,12 +94,12 @@ class MainTests(unittest.TestCase):
         hub = ("南征北战",(230,706),(66,809))
         chapter = ("关卡",(238,810),(66,809))
         task = MainTask(Mock(),lambda:"hub",Mock(),Event(),Mock(),300,Mock())
-        with patch("poll_campaign.arrival",side_effect=[hub,chapter]), \
-                patch("poll_campaign.chest",return_value=(332,671)) as chest, \
-                patch("poll_campaign.page",return_value=hub), \
-                patch("poll_campaign.reward_panel",return_value=("领取",(237,593))), \
-                patch("poll_campaign.reward_action",return_value=("继续",(237,786))), \
-                patch("main_task.icon",return_value=None):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.arrival",side_effect=[hub,chapter]), \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.chest",return_value=(332,671)) as chest, \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.page",return_value=hub), \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.reward_panel",return_value=("领取",(237,593))), \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.reward_action",return_value=("继续",(237,786))), \
+                patch("game_packs.sgbh.tasks.report.main_task.icon",return_value=None):
             task.campaign()
         self.assertEqual([c.args[:2] for c in task.tap.call_args_list],[(332,671),(237,593),(237,786),(230,706)])
         self.assertEqual(chest.call_count,2)
@@ -108,9 +108,9 @@ class MainTests(unittest.TestCase):
         tap = Mock()
         task = MainTask(Mock(),lambda: "next",tap,Event(),Mock(),300,Mock())
         task.policy = replace(task.policy, campaign_start_unrated=True)
-        with patch("poll_campaign.chest",return_value=None), patch("poll_campaign.arrival",side_effect=[("章节完成",(240,800)),("配阵",(335,810))]), \
-                patch("poll_campaign.formation",return_value=(None,None,None,(335,810))), \
-                patch("main_task.icon",return_value=(239,799)):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.chest",return_value=None), patch("game_packs.sgbh.tasks.events.poll_campaign.arrival",side_effect=[("章节完成",(240,800)),("配阵",(335,810))]), \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.formation",return_value=(None,None,None,(335,810))), \
+                patch("game_packs.sgbh.tasks.report.main_task.icon",return_value=(239,799)):
             task.campaign()
         self.assertEqual([c.args[:2] for c in tap.call_args_list],[(240,800),(335,810),(239,799)])
 
@@ -126,10 +126,10 @@ class MainTests(unittest.TestCase):
         task = MainTask(reader,lambda:image,Mock(),stop,Mock(),300,lambda im:False,Mock())
         if not linger:
             task.tap.side_effect = lambda x,y,delay: labels.clear() if x == 121 else None
-        with patch("poll_campaign.arrival",return_value=("关卡",(238,810))), patch("poll_campaign.stage",return_value=None), \
-                patch("main_task.icon",side_effect=lambda im,key:(238,810) if key=="fight" and not task.tap.called else None), \
-                patch("poll_campaign.formation",return_value=(None,2625000,2625000,(335,810))), \
-                patch("main_task.time.monotonic",side_effect=clock):
+        with patch("game_packs.sgbh.tasks.events.poll_campaign.arrival",return_value=("关卡",(238,810))), patch("game_packs.sgbh.tasks.events.poll_campaign.stage",return_value=None), \
+                patch("game_packs.sgbh.tasks.report.main_task.icon",side_effect=lambda im,key:(238,810) if key=="fight" and not task.tap.called else None), \
+                patch("game_packs.sgbh.tasks.events.poll_campaign.formation",return_value=(None,2625000,2625000,(335,810))), \
+                patch("game_packs.sgbh.tasks.report.main_task.time.monotonic",side_effect=clock):
             task.campaign()
         return task
 
@@ -174,7 +174,7 @@ class MainTests(unittest.TestCase):
         reader.read.return_value = "05:01:01"
         image = self.build_frame("title","use","gold")
         task = MainTask(reader,lambda:image,tap,Event(),Mock(),200,Mock())
-        with patch("speedups.inventory",return_value=[Item("build",1,500,(120,320))]):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[Item("build",1,500,(120,320))]):
             task.build()
         tap.assert_not_called()
 
@@ -184,8 +184,8 @@ class MainTests(unittest.TestCase):
         reader.read.return_value = "01:00:00"
         panel = self.build_frame("title","use","gold","one","total","corner")
         task = MainTask(reader, lambda:panel, tap, Event(), Mock(), 500, Mock())
-        with patch("speedups.inventory",return_value=[Item("build",60,20,(158,346))]), \
-                patch("main_task.build_timer",side_effect=[8000,None,None,None]):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[Item("build",60,20,(158,346))]), \
+                patch("game_packs.sgbh.tasks.report.main_task.build_timer",side_effect=[8000,None,None,None]):
             task.build()
         tap.assert_not_called()
 
@@ -198,7 +198,7 @@ class MainTests(unittest.TestCase):
         panel = self.build_frame("title","use","gold","one","total","corner")
         frames = iter([first,first,first,second,panel,panel]+[panel]*5)
         task = MainTask(reader,lambda:next(frames),tap,Event(),Mock(),300,Mock())
-        with patch("speedups.inventory",return_value=[Item("build",60,20,(158,346))]):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[Item("build",60,20,(158,346))]):
             task.build()
         expected = [(382,123),(382,123),(216,610),(241,624)]
         self.assertEqual(len(tap.call_args_list),len(expected))
@@ -207,7 +207,7 @@ class MainTests(unittest.TestCase):
             self.assertAlmostEqual(call.args[1],y,delta=2)
 
     def test_gold_never_substitutes_for_use(self):
-        from main_task import safe_use
+        from game_packs.sgbh.tasks.report.main_task import safe_use
         image = self.build_frame("title","gold","one","total","corner")
         self.assertIsNone(safe_use(image,Item("build",60,20,(158,346)),Mock(),20))
 
@@ -221,7 +221,7 @@ class MainTests(unittest.TestCase):
         tap.assert_not_called()
 
     def test_animation_obscures_speed_but_not_character_and_edges(self):
-        from main_task import building_icon
+        from game_packs.sgbh.tasks.report.main_task import building_icon
         button = reference("build_speed_plain").copy()
         button[:,122:154] = 220
         button[:,45:58] = 255
@@ -232,7 +232,7 @@ class MainTests(unittest.TestCase):
         self.assertIsNone(building_icon(screen,"speed"))
 
     def test_same_build_once_per_round(self):
-        from daily import gather_round
+        from game_packs.sgbh.tasks.daily.daily import gather_round
         image = np.full((846,476,3),220,np.uint8)
         image[184:219,310:406] = reference("main_go")
         reader,stop,tap = Mock(),Mock(),Mock()
@@ -253,7 +253,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(tap.call_count,3)
 
     def test_reopen_report_once_then_scan_other_tasks(self):
-        from quest import read_task
+        from game_packs.sgbh.tasks.report.quest import read_task
         reader, tap, phone = Mock(), Mock(), Mock()
         image = np.full((846,476,3),220,np.uint8)
         image[184:219,310:406] = reference("main_go")
@@ -276,7 +276,7 @@ class MainTests(unittest.TestCase):
         task.build = Mock(return_value="missed")
         task.leave = Mock()
         controls = {"tasks":(35,690),"daily":(365,743),"main":(120,743),"close":(449,90)}
-        with patch("quest.task_control",side_effect=lambda im,key:controls[key]), patch("quest.rows",return_value=[]):
+        with patch("game_packs.sgbh.tasks.report.quest.task_control",side_effect=lambda im,key:controls[key]), patch("game_packs.sgbh.tasks.report.quest.rows",return_value=[]):
             read_task(phone,reader,lambda:image,tap,stop,Mock(),True,task)
         clicks = [c.args[:2] for c in tap.call_args_list]
         self.assertEqual(clicks.count((358,201)),2)
@@ -314,7 +314,7 @@ class MainTests(unittest.TestCase):
         task = MainTask(reader,lambda:panel,tap,stop,Mock(),200,Mock())
         special = [Item("build",60,10,(158,346))]
         both = special + [Item("all",60,80,(363,346))]
-        with patch("speedups.inventory",side_effect=[both,both,[]]+[special]*6):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",side_effect=[both,both,[]]+[special]*6):
             task.build()
         tap.assert_not_called()
 
@@ -336,13 +336,13 @@ class MainTests(unittest.TestCase):
         timers = iter([t for t in times for _ in range(3)])
         durations = iter(["01:00:00"]*2+["00:01:00"]*4)
         reader.read.side_effect = lambda im,box,s: next(durations) if box[2]==74 else next(timers)
-        with patch("speedups.inventory",side_effect=inventories):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",side_effect=inventories):
             task.build()
         self.assertEqual([c.args[:2] for c in tap.call_args_list],
                          [(241,624),(56,346),(241,624),(241,624)])
 
     def test_partial_selection_and_subminute_do_not_spend(self):
-        from main_task import safe_use
+        from game_packs.sgbh.tasks.report.main_task import safe_use
         panel = self.build_frame("title","use","gold","one","total","corner")
         panel[299:317,187:205] = 0
         item = Item("build",60,1,(158,346))
@@ -350,7 +350,7 @@ class MainTests(unittest.TestCase):
         reader,tap = Mock(),Mock()
         reader.labels.return_value = []
         reader.read.return_value = "00:00:59"
-        with patch("speedups.inventory",return_value=[item]):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[item]):
             MainTask(reader,lambda:panel,tap,Event(),Mock(),0,Mock()).build()
         tap.assert_not_called()
         self.assertEqual(remaining_seconds([("03.31.29",0,0)]),12689)
@@ -368,8 +368,8 @@ class MainTests(unittest.TestCase):
         reader.read.side_effect = ["01:00:00"]*2+["132","02:12:00"]*2
         stop.wait.return_value = stop.is_set.return_value = False
         task = MainTask(reader,lambda:next(frames),tap,stop,Mock(),200,Mock())
-        with patch("frame_diagnostics.failure") as diagnostic, patch("speedups.inventory",side_effect=[stock]*4+[[minute]]*3), patch(
-                "main_task.build_timer",side_effect=[11535,11534,None,11534,7932,7931]):
+        with patch("infrastructure.frame_diagnostics.failure") as diagnostic, patch("game_packs.sgbh.tasks.city.speedups.inventory",side_effect=[stock]*4+[[minute]]*3), patch(
+                "game_packs.sgbh.tasks.report.main_task.build_timer",side_effect=[11535,11534,None,11534,7932,7931]):
             task.build()
         self.assertEqual([c.args for c in tap.call_args_list],[(241,624,1)]*2)
         diagnostic.assert_called_once()
@@ -378,8 +378,8 @@ class MainTests(unittest.TestCase):
         self.assertIn("待核实",diagnostic.call_args.args[3])
 
     def test_slider_single_digit_still_requires_matching_duration(self):
-        from main_task import selected_count
-        from speedups import examples
+        from game_packs.sgbh.tasks.report.main_task import selected_count
+        from game_packs.sgbh.tasks.city.speedups import examples
         image = np.zeros((846,476,3),np.uint8)
         three = next(mask for digit,mask in examples() if digit == "3")
         image[547:563,378:390] = (three[:,:,None]>.5)*255
@@ -393,8 +393,8 @@ class MainTests(unittest.TestCase):
         self.assertIsNone(selected_count(reader,image,(241,624),60,3))
 
     def test_two_digit_slider_requires_exact_inventory_and_duration(self):
-        from main_task import selected_count
-        from speedups import examples, slider_pair
+        from game_packs.sgbh.tasks.report.main_task import selected_count
+        from game_packs.sgbh.tasks.city.speedups import examples, slider_pair
         image = self.build_frame("title","use","gold","total","corner")
         crop = image[537:574,348:420]
         for x, digit in ((23,"4"),(37,"1")):
@@ -409,7 +409,7 @@ class MainTests(unittest.TestCase):
         self.assertIsNone(slider_pair(crop))
 
     def test_batch_rejects_excess_or_inconsistent_duration(self):
-        from main_task import selected_count
+        from game_packs.sgbh.tasks.report.main_task import selected_count
         reader = Mock()
         image = self.build_frame("title","use","gold","total","corner")
         for reads in (["133"], ["132","02:13:00"], ["132","02:12:00","131","02:11:00"]):
@@ -417,7 +417,7 @@ class MainTests(unittest.TestCase):
             self.assertIsNone(selected_count(reader,image,(241,624),1,132))
 
     def test_small_clock_recovers_from_missing_digits_and_punctuation(self):
-        from main_task import build_timer
+        from game_packs.sgbh.tasks.report.main_task import build_timer
         image = self.build_frame("title")
         reader = Mock()
         # 01:54:12 on the green timer. Original color OCR lost the last digit.
@@ -429,7 +429,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(build_timer(reader,image,(230,206)),6822)
 
     def test_small_clock_blocks_conflicts_and_incomplete_digits(self):
-        from main_task import build_timer
+        from game_packs.sgbh.tasks.report.main_task import build_timer
         image = self.build_frame("title")
         reader = Mock()
         for masked in (["01:53:42","01:53:42","01:53:12",""], ["01:54:1"]*8):
@@ -454,8 +454,8 @@ class MainTests(unittest.TestCase):
                 }[box[2]]
                 frames = iter([panel,panel,free])
                 task = MainTask(reader,lambda:next(frames),tap,stop,Mock(),200,Mock())
-                with patch("speedups.inventory",return_value=[Item("build",1,stock,(158,346))]), patch(
-                        "main_task.build_timer",side_effect=[6333,6332]):
+                with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[Item("build",1,stock,(158,346))]), patch(
+                        "game_packs.sgbh.tasks.report.main_task.build_timer",side_effect=[6333,6332]):
                     task.build()
                 self.assertEqual([c.args for c in tap.call_args_list],expected)
 
@@ -466,11 +466,11 @@ class MainTests(unittest.TestCase):
         reader.labels.return_value = [("免費",238,602)]
         reader.read.return_value = "免费"
         task = MainTask(reader,lambda:free,tap,Event(),Mock(),3100,Mock())
-        with patch("speedups.inventory",side_effect=AssertionError):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",side_effect=AssertionError):
             task.build()
         tap.assert_called_once_with(238,602,2)
         panel = self.build_frame("title","use","gold","total","corner")
-        from main_task import building_icon
+        from game_packs.sgbh.tasks.report.main_task import building_icon
         x,y = building_icon(panel,"gold")
         for detail in ("立刻完成免费","立刻完成1675","免费礼包"):
             with self.subTest(detail=detail):
@@ -478,7 +478,7 @@ class MainTests(unittest.TestCase):
                 reader.labels.return_value = [("免费",x,y+20)]
                 reader.read.return_value = detail
                 task = MainTask(reader,lambda:panel,tap,Event(),Mock(),200,Mock())
-                with patch("speedups.inventory",return_value=[Item("all",1,999,(158,346))]):
+                with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=[Item("all",1,999,(158,346))]):
                     task.build()
                 tap.assert_not_called()
 
@@ -492,8 +492,8 @@ class MainTests(unittest.TestCase):
         task = MainTask(reader,lambda:panel,tap,stop,Mock(),200,Mock())
         def stock(n):
             return [Item("build",1,n,(158,346))]
-        with patch("speedups.inventory",side_effect=[stock(1320)]*3+[stock(1227)]*5), patch(
-                "main_task.build_timer",side_effect=[6303,6302]+[721]*5):
+        with patch("game_packs.sgbh.tasks.city.speedups.inventory",side_effect=[stock(1320)]*3+[stock(1227)]*5), patch(
+                "game_packs.sgbh.tasks.report.main_task.build_timer",side_effect=[6303,6302]+[721]*5):
             task.build()
         tap.assert_called_once_with(241,624,1)
 
@@ -512,13 +512,13 @@ class MainTests(unittest.TestCase):
                 reader.read.side_effect = lambda im,box,s: {72:"93",74:"01:33:00"}[box[2]]
                 frames = iter([panel]+[minute]*6)
                 task = MainTask(reader,lambda:next(frames),tap,stop,Mock(),200,Mock())
-                with patch("speedups.inventory",return_value=items), patch(
-                        "main_task.build_timer",side_effect=[6303,6302]):
+                with patch("game_packs.sgbh.tasks.city.speedups.inventory",return_value=items), patch(
+                        "game_packs.sgbh.tasks.report.main_task.build_timer",side_effect=[6303,6302]):
                     task.build()
                 self.assertEqual([c.args for c in tap.call_args_list],expected)
 
     def test_free_label_next_to_price_is_not_a_free_action(self):
-        from main_task import free_button
+        from game_packs.sgbh.tasks.report.main_task import free_button
         panel = self.build_frame("title","use","gold","total","corner")
         reader = Mock()
         reader.labels.return_value = [("免费",93,624),("1675",105,635)]

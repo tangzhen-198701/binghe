@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import construction as build
-from main_task import MainTask
-from quest import reference, report_map
+from game_packs.sgbh.tasks.city import construction as build
+from game_packs.sgbh.tasks.report.main_task import MainTask
+from game_packs.sgbh.tasks.report.quest import reference, report_map
 
 
 def paste(image, key, x, y):
@@ -54,7 +54,7 @@ class Construction(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.enterContext(patch("building_memory.remember"))
+        self.enterContext(patch("game_packs.sgbh.tasks.city.building_memory.remember"))
         self.reader = Mock()
         self.reader.read.return_value = "民居丁等级19"
         self.reader.labels.return_value = [("民居丁升级中",105,34)]
@@ -116,7 +116,7 @@ class Construction(unittest.TestCase):
             self.assertIsNone(build.idle_build(bad,self.reader))
 
     def test_busy_build_log_needs_both_rows_and_rejects_an_unverified_idle_row(self):
-        with patch("town_queue.white_timer",return_value=""):
+        with patch("game_packs.sgbh.navigation.town_queue.white_timer",return_value=""):
             for status in ("空闲中","", "11:76:00"):
                 self.reader.read.side_effect = ["2天22:07:03",status]
                 self.assertIsNone(build.occupied_slots(self.reader,self.busy))

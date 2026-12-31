@@ -8,11 +8,11 @@ from unittest.mock import Mock, patch
 
 import cv2
 
-from gameplay import current_rules, rule_session
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
 from test_beacon import canvas
 from test_caravan import Replay
-from treasure import ALLY, PERSONAL, _formation, buttons, panel, remaining, visit
-from extra_tasks import prepare_start
+from game_packs.sgbh.tasks.treasure.treasure import ALLY, PERSONAL, _formation, buttons, panel, remaining, visit
+from game_packs.sgbh.tasks.treasure.extra_tasks import prepare_start
 
 
 def board(name=PERSONAL, left=1):
@@ -89,11 +89,11 @@ def recommended():
 
 class TreasureTests(unittest.TestCase):
     def test_treasure_shortcut_with_red_badge_still_checks_uncovered_icon(self):
-        from extra_tasks import treasure_entry
-        from quest import reference
+        from game_packs.sgbh.tasks.treasure.extra_tasks import treasure_entry
+        from game_packs.sgbh.tasks.report.quest import reference
         city = reference("daily/15").copy()
         city[546:574,41:52] = (0,0,235)
-        with patch("extra_tasks.queue_map",return_value="城内"):
+        with patch("game_packs.sgbh.tasks.treasure.extra_tasks.queue_map",return_value="城内"):
             self.assertIsNotNone(treasure_entry(city))
             city[546:602,11:52] = 0
             self.assertIsNone(treasure_entry(city))
@@ -115,7 +115,7 @@ class TreasureTests(unittest.TestCase):
         return d
 
     def test_wait_for_moving_reward_footer_without_clicking_other_buttons(self):
-        from treasure import _dismiss
+        from game_packs.sgbh.tasks.treasure.treasure import _dismiss
         title = ("rewards", 238, 190)
         d = self.replay(canvas(title), canvas(title, ("continue",238,822)),
                         canvas(title, ("continue",238,824)), board(ALLY))
@@ -204,7 +204,7 @@ class TreasureTests(unittest.TestCase):
             self.assertEqual(buttons(reader,im,PERSONAL),expected)
 
     def test_startup_handles_map_or_intermediate_board_without_dispatch(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         sheet,tab,city = recommended(),board(),reference("daily/15")
         for screens,expected in (((sheet,sheet,city),[(64,806)]),
                                  ((sheet,sheet,tab,tab,city),[(64,806),(64,805)]),
@@ -225,7 +225,7 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(d.db.execute("SELECT state FROM actions").fetchone(),("confirmed",))
 
     def test_startup_waits_for_sheet_after_blank_capture_and_tolerates_missed_read(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         sheet, city, blank = recommended(),reference("daily/15"),canvas()
         d = self.replay(blank,blank,sheet,blank,sheet,sheet,city)
         d.reader.labels.side_effect = lambda f: SHEET if f is sheet else []
@@ -234,7 +234,7 @@ class TreasureTests(unittest.TestCase):
         self.assertIs(d.last,city)
 
     def test_startup_can_also_leave_an_already_open_treasure_board(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         tab, city = board(),reference("daily/15")
         d = self.replay(tab,tab,tab,city)
         prepare_start(d)
@@ -242,7 +242,7 @@ class TreasureTests(unittest.TestCase):
         self.assertIs(d.last,city)
 
     def test_startup_leaves_interrupted_resource_search_without_replaying_search(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         search, world = reference("daily/30"), reference("daily/34")
         d = self.replay(search,search,search,world)
         prepare_start(d)
@@ -250,8 +250,8 @@ class TreasureTests(unittest.TestCase):
         self.assertIs(d.last,world)
 
     def test_loading_header_is_not_a_loaded_list(self):
-        from extra_tasks import run_treasure, treasure_entry
-        from quest import reference
+        from game_packs.sgbh.tasks.treasure.extra_tasks import run_treasure, treasure_entry
+        from game_packs.sgbh.tasks.report.quest import reference
         loading = canvas(("back",64,806))
         city = reference("daily/15")
         im, done = add_button(board(left=0),408,"领取"),board(left=0)
@@ -285,7 +285,7 @@ class TreasureTests(unittest.TestCase):
             self.assertIsNone(_formation(reader,recommended()))
 
     def test_changed_recommendation_never_dispatches_and_map_return_rechecks_count(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         sheet = recommended()
         im = add_button(board(),408,"前往")
         changed = sheet.copy()
@@ -303,8 +303,8 @@ class TreasureTests(unittest.TestCase):
         self.assertEqual(d.db.execute("SELECT state FROM actions").fetchone(),("confirmed",))
 
     def test_world_between_personal_and_ally_reopens_only_the_board(self):
-        from quest import reference
-        from extra_tasks import treasure_entry
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.treasure.extra_tasks import treasure_entry
         world, personal, ally = reference("daily/15"), board(), board(ALLY,left=0)
         d = self.replay(world,world,personal,personal,ally)
         visit(d,ALLY)
@@ -315,12 +315,12 @@ class TreasureTests(unittest.TestCase):
         self.assertFalse(d.taps)
 
     def test_reopening_sheet_rechecks_remaining_instead_of_blind_dispatch(self):
-        from extra_tasks import run_treasure
-        from quest import reference
+        from game_packs.sgbh.tasks.treasure.extra_tasks import run_treasure
+        from game_packs.sgbh.tasks.report.quest import reference
         sheet, empty = recommended(),board(left=0)
         d = self.replay(sheet,sheet,sheet,empty,empty,reference("daily/15"))
         d.reader.labels.side_effect = lambda f: SHEET if f is sheet else labels(f)
-        with patch("extra_tasks.wait_ready",side_effect=lambda b,frame,*a,**kw:frame()):
+        with patch("game_packs.sgbh.tasks.treasure.extra_tasks.wait_ready",side_effect=lambda b,frame,*a,**kw:frame()):
             run_treasure(d,False,(PERSONAL,))
         self.assertEqual(d.taps,[(64,806),(64,805)])
 
@@ -428,7 +428,7 @@ class TreasureTests(unittest.TestCase):
         )
 
     def test_obscured_help_text_still_needs_ally_icon_and_labeled_count(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         r = Mock()
         im = board(ALLY)
         r.read.return_value = "助盟友次数:3/3"
@@ -481,7 +481,7 @@ class TreasureTests(unittest.TestCase):
         self.assertIsNone(panel(reader,im))
 
     def test_delayed_help_count_needs_two_new_frames(self):
-        from treasure import recheck_help
+        from game_packs.sgbh.tasks.treasure.treasure import recheck_help
         d = self.replay(board(ALLY,1),board(ALLY,0),board(ALLY,0))
         entry = d.record("盟友宝藏帮助")
         d.db.execute("INSERT INTO ally_help_counts VALUES(?,?,?)",(entry,d.day,1))

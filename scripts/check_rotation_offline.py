@@ -8,9 +8,9 @@ import threading
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(BASE / path) for path in ("packages/core", "packages/device", "apps/desktop")]
-from gameplay import load_rules
+from game_packs.sgbh.policies.gameplay import load_rules
 import account_pool
-from rotation import chrome_directory
+from scheduler.rotation import chrome_directory
 
 
 def check():

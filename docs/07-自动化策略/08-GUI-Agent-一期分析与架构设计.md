@@ -1,5 +1,113 @@
 # 冰河助手 GUI Agent 一期分析与架构设计
 
+## 多游戏增量设计 · 2026-12-31
+
+本节与[五阶段开发计划和证据](17-GUI-Agent-多游戏开发计划与进度.md)反映本轮源码。下文第 1～8 节保留一期审计、工时和测试基线。离线队列、三国学习中心和影子观察已有实现，不再重复立项。
+
+产品定位为一个可选游戏、可独立安装业务包的客户端。M4 已在同一离线入口接通三国队列与无尽冬日库存。两包随源码内置，按需安装留在 M8。图中实线为现有调用关系，虚线为后续接入，右侧生产任务由原执行器独占。学习中心有单独的授权流程，离线执行器不会触发采集。
+
+```mermaid
+flowchart TD
+    A["离线客户端 agent_replay.py"] --> B["显式选择游戏、账号、角色、目标"]
+    A --> V["v1 旧入口 runner.run"]
+    B --> C["内置清单 Registry + Settings"]
+    C --> D["OfflineHost / RunContext / SessionPool"]
+    R["rotation.rotate 原轮转器"] --> T["rotation_turn 单轮桥接"]
+    T --> D
+    D --> E["共用 runtime · 帧、时限、零费用、动作许可、验证"]
+    V --> E
+    E --> F["三国 GamePack · QueueInspection"]
+    F --> L["旧识别器、规则、规划器、纯图像观察"]
+    E --> W["无尽冬日 GamePack · InventoryReview"]
+    W --> V2["手工快照 / 固定网格像素识别"]
+    W --> R2["包内规则版本、阶段、时区与有效期"]
+    F --> S["SLG 公共计算 · 数量边界与两帧一致性"]
+    W --> S
+    E --> I["环境协议 · capture / send_once / assert_finished"]
+    I --> O["自建模拟器 / 本地回放"]
+    I -.-> P["M7 授权浏览器 / 安卓模拟器"]
+    E --> J["Journal · 有输入按档案防重，无技能仅用内存"]
+    J --> K["分域存储或原 v1 路径"]
+    U["学习中心 · 切换档案并单独授权"] --> M["TeachingManager · GamePack 策略与只读 RunContext"]
+    M --> K
+    M --> A1["档案学习库 · 示教、证据、授权、修订"]
+    M --> A2["ExperienceManager · 场景检索与命中说明"]
+    A2 --> A1
+    A2 --> A3["本机共享库 · 经确认的游戏和 SLG 提示代码"]
+    A2 --> A4["仅在学习中心展示"]
+    A1 --> A5["已审标签导出 · 游戏、账号、角色与版本"]
+    U --> X["三国演示、审核、冻结场景快照"]
+    X --> A1
+    U --> Y["三国浏览器 / PNG 只读影子观察"]
+    Y --> MASK["人工核对脱敏图并保存"]
+    MASK --> SC["SceneCatalog · 档案私有批次、修订和操作标注"]
+    SC --> REVIEW["逐图许可 · 训练 / 验证"]
+    REVIEW --> MIX["显式冻结 · 合并模拟样本和授权脱敏图"]
+    X --> MIX
+    MIX --> N
+    X --> N["TrainingPipeline · 档案、任务、授权、来源会话与数据版本"]
+    CL["scene_pipeline.py · 开发命令"] --> N
+    N --> J2["Job · 独立训练解释器与断点"]
+    J2 --> Z["私有候选 · 权重、指标、场景清单"]
+    Z --> Q["ModelManager · 注册、校验、选择、禁用与回滚"]
+    Q --> LAB["模拟对比 · 原图、裁切、风险拦截"]
+    Q --> CHECK["同一组自定义验证图对比 · 单张待审图试识别"]
+    SC --> CHECK
+    LAB --> ON["可选 ONNX 内存导出与一致性评估"]
+    Q --> Y
+    N -.-> MT["后续 · 有授权且源特征已更新时进行目标游戏迁移对照"]
+    Q -.-> DIST["后续 · 独立签名分发和安装回退"]
+    R --> H["现有桌面 account_worker / TaskExecutor"]
+    H --> G["原三国 Daily、规则、技能与账本"]
+```
+
+### 职责边界与依赖
+
+具体文件位置及旧脚本的导入方式见 [M4.5 多游戏目录与兼容入口](18-多游戏目录与兼容入口.md)。桌面单轮执行由 `sgbh_ui/worker.py` 接收任务，设备侧的三国窗口、地址和手势由 `sgbh_adapter/` 提供。
+
+| 部分 | 当前归属 | 兼容与演进 |
+|---|---|---|
+| 任务调度、结果码 | 复用 `rotation.rotate`、`task_result.outcome_code` | 新桥接只消费提前绑定的单轮任务。原 `account_pool`、`TaskExecutor` 的错峰、超时、准备动作保持不变 |
+| 配置与清单 | 共享 `Settings` 严格解码，`game_packs` 提供白名单与 v1 默认 | 清单列出 API 主版本、包版本、规则版本、能力、目标和技能。只加载本地内置工厂。显式选择不能继承其他游戏的权限 |
+| 会话与执行 | 通用 `host/session/runtime/journal` | 通用层控制预算、时序、停止、未决、许可和验证。每次启动新建任务、适配器和运行状态。游戏包解释画面与成功条件，禁止持有实机输入通道 |
+| 三国业务 | `game_packs/sgbh/agent/`、`vision/`、`tasks/` 和 `queue.py` | 旧导入路径继续兼容。队列场景、公告和点击证据验证归三国包。原报告的地图和二元计数字段只用于兼容，第二款的业务结果另定义类型 |
+| 图像、OCR 和环境 | 可复用像素容器、帧引用、OCR 引擎、校准算法与环境协议 | [三国模拟器](../../packages/core/game_packs/sgbh/agent/environment.py) 的屏幕、控件及轨迹格式是三国测试夹具。坐标、窗口标题、词典、裁剪区、风险规则由相应包提供。设备只处理画面获取与授权输入 |
+| 冬日业务 | [game_packs/wjdr](../../packages/core/game_packs/wjdr/pack.py) · 零技能 | 结构化快照与自绘图分别产生不可变的库存观察。规则按条核实，输出道具、数量、状态、原因及可选剩余秒数。包内不导入三国识别器、学习库或模型 |
+| SLG 公共玩法 | [game_families/slg](../../packages/core/game_families/slg/__init__.py) · 可选纯函数 | `quantity` 区分 0 和缺证据，拒绝布尔值、负数、非整数与越界值。`confirmed_quantity` 验证两次观察都有效且相等。三国决定容量、回图与中断条件，冬日决定各行有效性、截止和跨期规则。只有一款实际使用的玩法不提前抽象 |
+| 人工示教 | [TeachingManager](../../packages/core/gui_agent/teaching.py)、[Store](../../packages/core/gui_agent/learning_store.py)、[学习中心](../../apps/desktop/learning_center/knowledge.py) | 共用授权、分项审核、来源、撤销和导出。业务包声明可用场景、字段、画面尺寸、提示及动作证明。冬日仅自绘库存示教 |
+| 经验管理 | [ExperienceManager](../../packages/core/gui_agent/experience.py) 和游戏包的 `TeachingPolicy` | 按私人、同游戏、SLG 顺序检索，解释每条命中的原因。共享范围需要用户确认。任何建议都不改变权限或调度 |
+| 训练与评估 | [TrainingPipeline](../../packages/core/gui_agent/training.py)、原 Job、训练及评估子进程 | 业务登记 `SceneSpec` 规定任务、尺寸、标签顺序与版本。当前仅三国队列提供场景分类器。冬日库存无模型也能运行 |
+| 模型管理 | [ModelManager](../../packages/core/gui_agent/models.py) 与学习中心模型测试页 | 在本机档案数据库内登记候选摘要和选择历史。只供离线评测及可选只读观察，默认使用规则。未接入生产执行器 |
+
+### M6 训练和推理边界
+
+显式档案的训练由窗口或[开发命令](../../scripts/scene_pipeline.py)发起。训练前后及轮次间核对当前授权、业务包和规则版本、清单、样本修订及分组。自动采集的每一组模拟器有独立的采集会话，城内和城外共用该组。演示会话、主题和相同画面不得横跨训练和验证。训练器另检查像素重复及缩略图近似重复。
+
+默认快照只含内置模拟图。[场景管理](../../apps/desktop/learning_center/scenes.py)使用[分域审核记录](../../packages/core/gui_agent/scene_catalog.py)在同一学习库内追加观察批次、审核版本和快照关联。用户另行批准后可合并脱敏图和模拟样本，扩展版本仅在本档案使用。自定义名称排在内置类别之后，候选校验以自己的冻结清单为准。原图、操作顺序、坐标和经验提示不进入场景分类训练。保存待审图不会改写旧候选或触发训练。每次手动重训生成新候选，新旧模型可在同一批脱敏验证图上比较。
+
+每个运行目录含 `scene.json`、`metrics.json` 和 `model.pt`。子进程通过临时目录提交，主进程重新校验后在档案库登记摘要。未登记的输出无法在显式档案加载。模型切换只更新本档案的 SQLite 选择记录，保留上一个版本，校验失败退回规则。推理按已校验的字节加载，观察结果还需核对当前授权和选择代次。改标或撤销会使关联候选失效。详见[分域训练、验收及限制](19-GUI-Agent-分域训练与模型评估.md)。
+
+### M5 数据流与撤销边界
+
+1. **身份与存储。** 手动授权后，学习中心复用 `SessionPool` 创建零输入、无技能的 `RunContext`。每次读写校验当前会话与授权，修改前核对原记录和最新修订。切换档案关闭旧会话，迟到回调不能写入新档案。同档案重新确认授权后能继续检索历史。原三国无参数入口仍使用 `debug/learning/`。
+2. **示教证据。** `debug/gui-agent/profiles/<game>/<account>/<profile>/learning/learning.db` 以 `learning_owner` 校验库归属，`lessons` 按记录和修订号追加。场景、数量、框和动作分开审核。动作需原档案演示重放通过、前后帧不同、有实际操作并核对来源样本修订。纯读数、单帧或报告无法证明动作成功。冬日包没有动作标签。
+3. **经验层级。** 自由文本和演示步骤只在原档案内可见。共享提示需要审核时再次确认。通过 SQLite 附加的本机 `debug/gui-agent/shared/advice.db` 只保存随机发布标识、层级、源游戏与目标、包和规则版本、主题、提示代码。游戏提示限同游戏、任务和场景。跨游戏仅在双方声明的 SLG 数量场景解释固定代码。检索重新读取当前有效发布，按代码去重，校验来源版本，在本地生成提示文案。共享库不含账号、角色、截图、轨迹、备注或坐标。
+4. **状态与回退。** 新记录待审，审核通过后生效。纠正产生待审的新修订，禁用立即停止命中，撤销单条后仅保留历史。动作纠错须撤销后重选证据。授权撤回则清除该授权的记录和发布，其他档案独立发布的同一提示仍可用。切换前停止采集和训练。共享库与各档案库应一并备份与恢复，避免恢复过期发布。
+5. **导出与失效。** `labels/<版本>.json` 仅含本档案当前已审标签及来源。三国图片训练快照保留 v1 `manifest.json`，另写 `scope.json` 和数据库摘要。修订源样本会禁用关联动作、撤下受影响的标签导出并使历史快照及候选关联失效。撤销无法收回外部副本，也不能让已训练权重自动遗忘。当前没有将经验或模型接入生产任务。
+
+### 运行与回退约束
+
+**M4 契约增量。** `ObservationFrame` 只要求帧引用，原像素帧与冬日手工快照分别实现。宿主检查有归属的输入与完整档案是否匹配。冬日手工输入读取一次，像素路径采集两个新帧并逐字段核对，无真值旁路。空技能清单进入内存日志路径，冬日适配器自身也拒绝输入。`Report.details` 携带包内不可变结果。旧命令没有扩展结果时省略此字段，三国的地图与队列计数含义不变。通用宿主、会话与运行器均不按游戏 ID 分支。
+
+当前冬日只验证本地虚构规则与自绘字模。运行时不接入真实截图或用户模型。若要停用冬日，移除内置包注册和相应打包项即可，保留三国也使用的 SLG 库。已发布包的独立禁用与版本回退仍由 M8 落地。
+
+1. 每次选择生成不可变范围，包含游戏、本地账号、区服角色档案。运行再绑定会话随机 ID、目标、代次、环境、模式、任务、包版本和规则版本。绑定新环境时拒绝已使用实例。帧沿用既有 `FrameRef`，用本次会话 ID、帧序号与视口修订检查新鲜度。
+2. 一个离线宿主内，同一目标或同一档案只能被一个会话占用。短写操作与失效共用一把锁。已开始的输入若缺少确认保留未决。迟到结果只能交付给原会话一次。代次不进入持久化防重键，重启不能绕过同档案同环境同目标的阻塞。
+3. 原 v1 无范围入口单独保留旧目录。新档案不猜测旧库归属，不加载来源不明的候选或自动沿用旧授权。副本演练覆盖离线未决表和合成学习库的增量建表、重复打开、归属冲突与失败回滚。实际迁移前应停旧写入、核实归属和未决、取得一致快照、对账，再明确批准切换。
+4. 当前锁只约束同一宿主，不能替代跨进程设备独占。实机输入在 M7 前保持断开。新逻辑回退时先停止显式会话，保留新目录及未决证据，再用原入口。任何阶段均不得用旧库覆盖新数据。
+
+> 复核说明。下文工程统计和改造建议保留一期快照。已重新核对 [118 项配置](13-GUI-Agent-运行配置索引.md) 的声明、值与引用。人工接管透传、跨加载重规划计数、费用门禁和复盘结果码见[离线 MVP](14-GUI-Agent-离线MVP.md)。训练和离线测试见[学习中心](15-GUI-Agent-学习中心.md)。日常任务不加载分类模型。
+
 [本章目录](00-README.md) · [桌面与环境审计](09-GUI-Agent-桌面与环境审计.md) · [任务技能审计](10-GUI-Agent-任务技能审计.md) · [数据审计与标注](11-GUI-Agent-数据审计与标注.md) · [Python 接口与安全契约](12-GUI-Agent-Python接口与安全契约.md) · [118 项运行配置索引](13-GUI-Agent-运行配置索引.md)
 
 **建议保留当前调度器、识别规则和任务实现，先用一个独立的离线入口验证整个决策过程。** 最适合的起点是“读出当前出征队列占用并回到原地图”。这项任务有明确的数值结果、弹窗分支和可逆的界面操作，不需要领物、花资源或派兵。先用规则走通，再用本地分类器减少不必要的人工接管。模型没有直接输入设备的权限。
@@ -30,9 +138,9 @@
 
 ### 1.1 谁发起操作
 
-**桌面轮转主线。** [start.cmd](../../start.cmd) 经 pnpm、[scripts/python.mjs](../../scripts/python.mjs)、[scripts/desktop.py](../../scripts/desktop.py) 设置源码路径并启动 [app.py](../../apps/desktop/app.py)。`TaskBoard.selected` 和 `PollBoard.selection` 读取勾选结果。`RotationPanel.start` → `App.run(False, rotation=…)` → `App.run_web` → `RotationPanel.launch` → `account_pool.supervise` → `rotation.rotate` → `account_pool.turn`。每个账号用一个 [account_worker.run](../../apps/desktop/account_worker.py) 和独立浏览器，执行 `DesktopExecutor.execute_plan(single_round=True)`。单号也可走这条路径。调度线程负责限并发、错峰、冷却和中断，任务工作进程独占该账号操作权。
+**桌面轮转主线。** [start.cmd](../../start.cmd) 经 pnpm、[scripts/python.mjs](../../scripts/python.mjs)、[scripts/desktop.py](../../scripts/desktop.py) 设置源码路径并启动 [app.py](../../apps/desktop/sgbh_ui/app.py)。`TaskBoard.selected` 和 `PollBoard.selection` 读取勾选结果。`RotationPanel.start` → `App.run(False, rotation=…)` → `App.run_web` → `RotationPanel.launch` → `account_pool.supervise` → `rotation.rotate` → `account_pool.turn`。每个账号用一个 [account_worker.run](../../apps/desktop/account_worker.py) 和独立浏览器，执行 `DesktopExecutor.execute_plan(single_round=True)`。单号也可走这条路径。调度线程负责限并发、错峰、冷却和中断，任务工作进程独占该账号操作权。
 
-**任务主线。** [TaskExecutor.execute_plan](../../packages/core/plan_executor.py) 处理规则快照、轮询计时器和复盘。`_execute_plan` 在正式后台模式先运行 `extra_tasks.prepare_start` 和按条件触发的武将扫描，之后才到 `before_step`。组合计划经 [runner.run_task_plan](../../packages/core/runner.py) 保留奏报状态和额度，再按顺序分派。单选连续奏报还有 `run_report` 路径。非轮转单独运行、组合运行及 `single_round` 的循环条件不同，Agent 不应另开循环来驱动同一账号。
+**任务主线。** [TaskExecutor.execute_plan](../../packages/core/game_packs/sgbh/execution/plan_executor.py) 处理规则快照、轮询计时器和复盘。`_execute_plan` 在正式后台模式先运行 `extra_tasks.prepare_start` 和按条件触发的武将扫描，之后才到 `before_step`。组合计划经 [runner.run_task_plan](../../packages/core/game_packs/sgbh/execution/runner.py) 保留奏报状态和额度，再按顺序分派。单选连续奏报还有 `run_report` 路径。非轮转单独运行、组合运行及 `single_round` 的循环条件不同，Agent 不应另开循环来驱动同一账号。
 
 | 桌面入口 | 业务调用链 | 需要保持的语义 |
 |---|---|---|
@@ -47,16 +155,16 @@
 ### 1.2 从截图到操作的细节
 
 1. **抓图和映射。** [BrowserConnection](../../packages/device/browser_connection.py) 用 JSON 行请求连接 [web_worker.mjs](../../packages/device/web_worker.mjs)。`gameSurface/gameBox` 找游戏区域，[GameCapture.capture](../../packages/device/web_capture.mjs) 在取图前后检查布局，支持画布读取与合成裁剪。Python 解码临时 PNG，再核对尺寸、画幅与可见性。`GameFrame` 保留原始裁剪 `source_pixels`、输出 `native`、用于定位的 476×846 BGR 视图及元数据。分辨率提升不一定增加源图信息。
-2. **匹配与 OCR。** [Daily.hit](../../packages/core/daily.py) 在参考位置周围 ±2 像素用 `TM_SQDIFF`。`visual_controls.match` 在范围内模糊后用 `TM_CCOEFF_NORMED`，彩色分支再看亮度误差。`map_controls._locate` 多尺度灰度初筛，再核对明暗和颜色。`Reader.read` 经 `text_pixels` 映射源图区域，放大、按需二值化，以 WinRT 简体中文识别并归一化。`labels` 返回文字及行中心，`_recognize` 对同批像素的系统异常最多尝试三次。`Reader.money`、`arena_power`、`visual_controls.consensus` 各有不同数值条件。模板分数、同帧多尺度共识、不同帧一致是三份不同证据。
-3. **输入。** [daily.GameDevice](../../packages/core/daily.py#L338) 已定义 `capture_game/click_game`。`Daily.tap` 执行点击后取图，`BrowserConnection.click_game` 校验游戏范围及取图状态，再转换一次坐标。`ReportView.click` 和通用步骤仍可能用 `phone.click`，滚动和拖动有 `phone.request("scrollTown", …)`、`quantityDrag` 等。核心目录静态统计有 49 处 `cv2.matchTemplate`、28 处属性调用 `.request(...)`。只包装 `click_game` 会漏掉这些输入。
-4. **复核。** [sampling.observe](../../packages/core/sampling.py) 按次数、间隔、相邻一致性和时间预算复采，排除带号的重复或倒序帧。`verify_once` 在输入前做一次最终确认，变化即撤销。`submit_once` 检查未决、先记账后发送。它只被部分业务使用，并非所有动作都已统一接入。有编号的新帧仍可能显示同一画面。
-5. **恢复。** [startup_prompts.notice](../../packages/core/startup_prompts.py) 校验背景、标题、风险词和完整按钮。`StartupPrompts.capture` 会点击，按标题和动作防重且最多五层。[restore_known](../../packages/core/return_path.py) 最多六轮检查，复核已知退出目标，特定空白区域可按规则再试。`TaskExecutor.restore_map` 可能刷新并重新处理入场。`web_ready.wait_ready` 有 120 秒窗口，持续截图超时的外层等待可能延续到停止，不能直接充当 Agent 总超时。
-6. **复盘。** [RoundEvents.capture](../../packages/core/round_audit.py) → `Round.record/rows` → `verdict` 用消息、正则和当前组归因。`DesktopExecutor.report_writer` 选择可选 HTML 输出。新路径应先发结构化事件，再转换为原有复盘展示，不能用“已检查”“有成功记录”当作动作级真值。
+2. **匹配与 OCR。** [Daily.hit](../../packages/core/game_packs/sgbh/tasks/daily/daily.py) 在参考位置周围 ±2 像素用 `TM_SQDIFF`。`visual_controls.match` 在范围内模糊后用 `TM_CCOEFF_NORMED`，彩色分支再看亮度误差。`map_controls._locate` 多尺度灰度初筛，再核对明暗和颜色。`Reader.read` 经 `text_pixels` 映射源图区域，放大、按需二值化，以 WinRT 简体中文识别并归一化。`labels` 返回文字及行中心，`_recognize` 对同批像素的系统异常最多尝试三次。`Reader.money`、`arena_power`、`visual_controls.consensus` 各有不同数值条件。模板分数、同帧多尺度共识、不同帧一致是三份不同证据。
+3. **输入。** [daily.GameDevice](../../packages/core/game_packs/sgbh/tasks/daily/daily.py#L111) 已定义 `capture_game/click_game`。`Daily.tap` 执行点击后取图，`BrowserConnection.click_game` 校验游戏范围及取图状态，再转换一次坐标。`ReportView.click` 和通用步骤仍可能用 `phone.click`，滚动和拖动有 `phone.request("scrollTown", …)`、`quantityDrag` 等。核心目录静态统计有 49 处 `cv2.matchTemplate`、28 处属性调用 `.request(...)`。只包装 `click_game` 会漏掉这些输入。
+4. **复核。** [sampling.observe](../../packages/core/infrastructure/sampling.py) 按次数、间隔、相邻一致性和时间预算复采，排除带号的重复或倒序帧。`verify_once` 在输入前做一次最终确认，变化即撤销。`submit_once` 检查未决、先记账后发送。它只被部分业务使用，并非所有动作都已统一接入。有编号的新帧仍可能显示同一画面。
+5. **恢复。** [startup_prompts.notice](../../packages/core/game_packs/sgbh/navigation/startup_prompts.py) 校验背景、标题、风险词和完整按钮。`StartupPrompts.capture` 会点击，按标题和动作防重且最多五层。[restore_known](../../packages/core/game_packs/sgbh/navigation/return_path.py) 最多六轮检查，复核已知退出目标，特定空白区域可按规则再试。`TaskExecutor.restore_map` 可能刷新并重新处理入场。`web_ready.wait_ready` 有 120 秒窗口，持续截图超时的外层等待可能延续到停止，不能直接充当 Agent 总超时。
+6. **复盘。** [RoundEvents.capture](../../packages/core/game_packs/sgbh/execution/round_audit.py) → `Round.record/rows` → `verdict` 用消息、正则和当前组归因。`DesktopExecutor.report_writer` 选择可选 HTML 输出。新路径应先发结构化事件，再转换为原有复盘展示，不能用“已检查”“有成功记录”当作动作级真值。
 
 ### 1.3 配置与实际行为
 
-- [gameplay.json](../../config/gameplay.json) 当前为 v2。[load_rules / _parse](../../packages/core/gameplay.py) 处理重复键、缺省、旧版迁移、范围和未知字段。`Gameplay.for_task` 合并个人预留等覆盖，`rule_session` 用上下文变量固定本轮规则。新 AI 设置单独存放，直接给玩法 JSON 加键会被拒绝。
-- 主窗优先读 `profiles/tasks.json` 中的 `desktop_plan/desktop_poll`。[plan_rows / poll_options](../../packages/core/plan_settings.py) 负责旧配置迁移。当前 `poll_interval_seconds` 校验为固定 300 秒。`poll_clock.waiting/run_check` 对居民分配和治疗分别以检查开始时间计时，配置均为 3,600 秒。治疗排在轮询最后。重启、重规划不得重置额度或倒计时。
+- [gameplay.json](../../config/gameplay.json) 当前为 v2。[load_rules / _parse](../../packages/core/game_packs/sgbh/policies/gameplay.py) 处理重复键、缺省、旧版迁移、范围和未知字段。`Gameplay.for_task` 合并个人预留等覆盖，`rule_session` 用上下文变量固定本轮规则。新 AI 设置单独存放，直接给玩法 JSON 加键会被拒绝。
+- 主窗优先读 `profiles/tasks.json` 中的 `desktop_plan/desktop_poll`。[plan_rows / poll_options](../../packages/core/game_packs/sgbh/policies/plan_settings.py) 负责旧配置迁移。当前 `poll_interval_seconds` 校验为固定 300 秒。`poll_clock.waiting/run_check` 对居民分配和治疗分别以检查开始时间计时，配置均为 3,600 秒。治疗排在轮询最后。重启、重规划不得重置额度或倒计时。
 - `allow_ingot_spending` 必须为 false，`ingot_reserve` 不会开放消费。当前建造加速配置为 3,100 分钟，解析最低值、指定目标业务下限和个人更高预留是不同层次。`cultivation.load_preferences` 丢弃旧推荐捐助开关。通用碎片还要看账号培养计划和指引路径。逐项见 [调用索引](13-GUI-Agent-运行配置索引.md) 与 [业务差异](10-GUI-Agent-任务技能审计.md)。
 - `config/development.json` 本机启用复盘和识别现场，不能据此推断有训练授权。`config/maa_option.json` 属于 Maa 相关设置，`Toolkit.init_option(".")` 的实际加载依赖路径和运行后端，未见网页主链直接读取这份 JSON。
 
@@ -173,7 +281,7 @@ scripts/tests/test_agent_data.py
 
 | 资产 | 现阶段可复用 | 还缺什么 |
 |---|---|---|
-| `packages/core/beacon_assets` 的 245 张 PNG、`profiles/` 根 84 张、`profiles/daily/` 71 张 | 图标检索、定位、合成测试、区域预标注 | 245 张中 Git 已跟踪 220 张。本地私有模板不能假定随包存在。需核实来源、场景、位置、禁用态与授权 |
+| `packages/core/game_packs/sgbh/assets` 的 245 张 PNG、`profiles/` 根 84 张、`profiles/daily/` 71 张 | 图标检索、定位、合成测试、区域预标注 | 245 张中 Git 已跟踪 220 张。本地私有模板不能假定随包存在。需核实来源、场景、位置、禁用态与授权 |
 | `debug/recognition` 的 665 对 PNG+JSON | 34 种页面文本和失败原因可帮助挑难例 | 仅 45 份含框，框可能只是检查范围。`page` 可能是目标页。不能直接生成检测真值 |
 | `logs/hero-audit*.csv` | 共用 162 张图、815 个字段的历史回归。新版既有读数 161/162 图、814/815 字段正确 | 缺少独立抽样单元，不能宣称在新版本或新账号达到同等准确率 |
 | 101 对前后帧和 154 行旧点击意图 | 可人工还原部分动作与转场 | 两类来源未必对应。145 行能匹配当时 PNG，仍缺发送和结果证据 |
@@ -290,4 +398,4 @@ scripts/tests/test_agent_data.py
 
 上述测试基于本地已有模板和依赖，不能推断干净机器、跨平台或新 Agent 的运行结果。后续每次接入需先满足开关关闭零行为差异、风险专项零错误输入、未决不重发、停止后零新动作、隐私零泄漏和全部确定性轨迹通过。用 [check_recognition.py](../../scripts/devtools/check_recognition.py) 对冻结识别清单检查整图及字段均至少 98% 且零误读，另做独立样本验收。模型能否转为可用建议还需在相同测试集上降低规则无法处理的比例，且不增加危险误接纳、误判完成和超时。样本不足时只能保留影子模式。
 
-**建议下一步先完成 A–D。** 第一个里程碑应能重复证明正常轨迹会前进、已知异常会改计划、未知风险会停、结果不明不会重做。由失败样本决定是否需要检测器或视觉语言模型。
+**一期的 A–D 离线里程碑已有实现。** 当前按[合并后的五阶段计划](17-GUI-Agent-多游戏开发计划与进度.md)推进。继续保留正常轨迹会前进、已知异常会改计划、未知风险会停、结果不明不会重做的验收要求。

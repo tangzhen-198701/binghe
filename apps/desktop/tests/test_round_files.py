@@ -9,7 +9,7 @@ import app
 
 class RoundFiles(unittest.TestCase):
     def test_worker_writer_requires_own_directory_and_escapes_label(self):
-        import desktop_runtime
+        from sgbh_ui import desktop_runtime
         from datetime import datetime
         (self.temp / "config").mkdir()
         config = self.temp / "config/development.json"
@@ -62,7 +62,7 @@ class RoundFiles(unittest.TestCase):
                 args[6](number,lambda:Mock(deferred=False,pending=False))
         messages = iter(["个人宝藏 · 第一次未确认入口 <script>", "个人宝藏 · 已领取第二次奖励"])
         e.treasure_step = lambda *args:e.events.put(next(messages))
-        with patch.object(app.vision,"preflight"),patch("plan_executor.run_task_plan",side_effect=simulate):
+        with patch.object(app.vision,"preflight"),patch("game_packs.sgbh.execution.plan_executor.run_task_plan",side_effect=simulate):
             e.execute_plan(self.browser,[("寻宝",("个人宝藏",)),("任务奏报",())],{"raid3":True},60)
         self.assertEqual(list(self.temp.iterdir()), [self.logs])
         paths = sorted(self.logs.glob("冰河时代任务执行记录*.html"))
@@ -79,11 +79,11 @@ class RoundFiles(unittest.TestCase):
 
     def test_standalone_report_boundaries_and_scan(self):
         e = self.executor
-        with patch.object(app.vision,"preflight"), patch("runner.Rules"), patch("runner.cycle"), \
-             patch("runner._wait_between_reports",side_effect=[False,True]):
+        with patch.object(app.vision,"preflight"), patch("game_packs.sgbh.execution.runner.Rules"), patch("game_packs.sgbh.execution.runner.cycle"), \
+             patch("game_packs.sgbh.execution.runner._wait_between_reports",side_effect=[False,True]):
             e.execute_plan(self.browser,[("任务奏报",())],{"raid3":True},60)
         self.assertEqual(len(list(self.logs.iterdir())),2)
-        with patch.object(app.vision,"preflight"),patch("plan_executor.run_report"):
+        with patch.object(app.vision,"preflight"),patch("game_packs.sgbh.execution.plan_executor.run_report"):
             e.execute_plan(self.browser,[("任务奏报",())],{"raid3":True},60,scan=True)
         self.assertEqual(len(list(self.logs.iterdir())),2)
 

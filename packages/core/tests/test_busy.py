@@ -1,7 +1,7 @@
 import threading
 import unittest
 
-from runner import Rules, cycle
+from game_packs.sgbh.execution.runner import Rules, cycle
 
 
 class Busy(unittest.TestCase):

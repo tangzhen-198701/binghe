@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from rotation import account_key, chrome_directory, Rotation, rotate
+from scheduler.rotation import account_key, chrome_directory, Rotation, rotate
 from account_logs import turn_log
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +34,7 @@ def profile(key):
 
 
 def open_account(key):
+    from sgbh_adapter import GAME_URL
     for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         if not os.environ.get(name):
             continue
@@ -41,7 +42,7 @@ def open_account(key):
         if chrome.is_file():
             subprocess.Popen([str(chrome), "--user-data-dir=" + str(profile(key)),
                               "--no-first-run", "--no-default-browser-check",
-                              "https://www.wanyiwan.top/game/sgbhsd"])
+                              GAME_URL])
             return
     raise ValueError("未找到 Chrome")
 

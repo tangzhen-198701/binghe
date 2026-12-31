@@ -1,16 +1,15 @@
 """Offline report navigation with real row/button detection and simulated OCR."""
 from dataclasses import replace
-import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from gameplay import current_rules, rule_session
-from main_task import MainTask
-from quest import read_task, reference, rows
-from report_goals import Goal, parse_goal
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.report.main_task import MainTask
+from game_packs.sgbh.tasks.report.quest import read_task, reference, rows
+from game_packs.sgbh.tasks.report.report_goals import Goal, parse_goal
 
 
 class GoalTextTests(unittest.TestCase):
@@ -82,11 +81,10 @@ class GoalNavigationTests(unittest.TestCase):
         self.text = "演武场胜利130场121/130"
         self.title = "主线任务"
         self.screen = page(612)
-        self.daily = self.enterContext(patch("main_task.Daily"))
-        self.improve = Mock()
-        self.enterContext(patch.dict(sys.modules, equipment=SimpleNamespace(improve=self.improve)))
+        self.daily = self.enterContext(patch("game_packs.sgbh.tasks.report.main_task.Daily"))
+        self.improve = self.enterContext(patch("game_packs.sgbh.tasks.hero.equipment.improve"))
         self.enterContext(rule_session(replace(current_rules(), main_objectives=("演武场","讨伐","武器"))))
-        self.enterContext(patch("main_task.load_preferences",
+        self.enterContext(patch("game_packs.sgbh.tasks.report.main_task.load_preferences",
                                 return_value=SimpleNamespace(allow_equipment_fodder=True)))
         self.main = MainTask(self.reader, self.frame, self.tap, self.stop, self.log, 500, Mock())
         self.main.campaign, self.main.leave = Mock(), Mock()
@@ -115,7 +113,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.main.policy = replace(self.main.policy, main_objectives=("训练","演武场"), train_troops=True)
         self.main.build_db = Mock()
         self.text = "训练100000位5级以上的步兵68177/100000"
-        with patch("troop_training.follow_training") as train:
+        with patch("game_packs.sgbh.tasks.city.troop_training.follow_training") as train:
             self.assertTrue(self.follow())
             goal = train.call_args.args[-1]
             self.assertEqual((goal.camp,goal.level,goal.done,goal.total),("步兵营",5,68177,100000))
@@ -137,7 +135,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.assertEqual(parse_goal("训练10位5级以上的弓兵0/10").camp, "弓兵营")
 
     def test_daily_failed_donation_then_free_recruit_research_and_wood(self):
-        from daily import daily_actions, daily_targets
+        from game_packs.sgbh.tasks.daily.daily import daily_actions, daily_targets
         d = Mock(reader=self.reader,stop=self.stop,log=self.log)
         d.frame.side_effect = lambda *args: self.screen
         d.scan.return_value = {"每日任务": (350, False)}
@@ -154,9 +152,9 @@ class GoalNavigationTests(unittest.TestCase):
                 return None
             return ["采集250000单位的木材37095/250000"]
         d.daily_rows.side_effect = read_rows
-        with patch("alliance_daily.report_donation",return_value=False) as donate, \
-             patch("recruitment.recruit") as recruit, patch("research.accelerate",return_value=8) as use, \
-             patch("research.Daily",return_value=self.daily.return_value), patch("daily.leave_gather_list"):
+        with patch("game_packs.sgbh.tasks.alliance.alliance_daily.report_donation",return_value=False) as donate, \
+             patch("game_packs.sgbh.tasks.daily.recruitment.recruit") as recruit, patch("game_packs.sgbh.tasks.city.research.accelerate",return_value=8) as use, \
+             patch("game_packs.sgbh.tasks.city.research.Daily",return_value=self.daily.return_value), patch("game_packs.sgbh.tasks.daily.daily.leave_gather_list"):
             _, targets = daily_targets(d, {"伐木场"}, 3, policy, follow)
         self.assertEqual(targets, ["伐木场"])
         self.assertEqual(d.scan.call_count,4)
@@ -166,12 +164,12 @@ class GoalNavigationTests(unittest.TestCase):
         self.daily.return_value.confirm.assert_called_once_with(8)
 
     def test_daily_recovers_alliance_exit_once_before_resuming_scan(self):
-        from daily import daily_actions, Pause
+        from game_packs.sgbh.tasks.daily.daily import daily_actions, Pause
         d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
         self.title, self.screen, self.text = "日常任务", page(393), "同盟捐助20次14/20"
         policy = replace(current_rules(),main_objectives=("同盟捐助",))
-        with patch("return_path.restore_known",return_value=True) as restore, patch(
-                "alliance_daily.report_donation",side_effect=Pause("同盟 · 等待返回同盟首页")) as donate:
+        with patch("game_packs.sgbh.navigation.return_path.restore_known",return_value=True) as restore, patch(
+                "game_packs.sgbh.tasks.alliance.alliance_daily.report_donation",side_effect=Pause("同盟 · 等待返回同盟首页")) as donate:
             follow = daily_actions(d,policy,("同盟捐助",))
             self.assertTrue(follow(self.screen,self.candidates()))
             self.assertFalse(follow(self.screen,self.candidates()))
@@ -179,12 +177,12 @@ class GoalNavigationTests(unittest.TestCase):
             restore.assert_called_once()
 
     def test_daily_scan_handles_donation_then_recruit_once_on_fresh_pages(self):
-        from daily import daily_actions
+        from game_packs.sgbh.tasks.daily.daily import daily_actions
         d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
         self.title, self.screen = "日常任务", page(393)
         policy = replace(current_rules(), main_objectives=("同盟捐助","招募"))
         follow = daily_actions(d,policy,("同盟捐助","招募"))
-        with patch("alliance_daily.report_donation") as donate, patch("recruitment.recruit") as recruit:
+        with patch("game_packs.sgbh.tasks.alliance.alliance_daily.report_donation") as donate, patch("game_packs.sgbh.tasks.daily.recruitment.recruit") as recruit:
             for text in ("同盟捐助20次0/20","完成3次普通招募1/3"):
                 self.text = text
                 self.assertTrue(follow(self.screen,self.candidates()))
@@ -194,10 +192,10 @@ class GoalNavigationTests(unittest.TestCase):
             self.assertEqual(self.tap.call_count,2)
 
     def test_same_round_daily_and_report_share_attempts_but_new_poll_can_recheck(self):
-        from daily import gather_round
+        from game_packs.sgbh.tasks.daily.daily import gather_round
         self.title,self.text,self.screen = "日常任务","完成3次普通招募1/3",page(393)
         self.main.policy = replace(self.main.policy,main_objectives=("招募",))
-        with patch("recruitment.recruit") as recruit:
+        with patch("game_packs.sgbh.tasks.daily.recruitment.recruit") as recruit:
             with gather_round():
                 self.assertTrue(self.follow())
                 self.main.tried.clear()
@@ -207,11 +205,11 @@ class GoalNavigationTests(unittest.TestCase):
             self.assertEqual(recruit.call_count,2)
 
     def test_failed_daily_entry_leaves_one_report_retry(self):
-        from daily import gather_round, daily_actions
+        from game_packs.sgbh.tasks.daily.daily import gather_round, daily_actions
         self.title,self.text,self.screen = "日常任务","同盟捐助20次0/20",page(393)
         self.main.policy = replace(self.main.policy, main_objectives=("同盟捐助",))
         d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
-        with gather_round(), patch("alliance_daily.report_donation", side_effect=[False, True]) as donate:
+        with gather_round(), patch("game_packs.sgbh.tasks.alliance.alliance_daily.report_donation", side_effect=[False, True]) as donate:
             follow = daily_actions(d,self.main.policy,("同盟捐助",))
             self.assertTrue(follow(self.screen,self.candidates()))
             self.assertFalse(follow(self.screen,self.candidates()))
@@ -222,15 +220,15 @@ class GoalNavigationTests(unittest.TestCase):
             self.assertNotIn("同盟捐助", self.main.tried)
 
     def test_unstable_tree_before_leave_failure_allows_one_report_visit(self):
-        from daily import gather_round, daily_actions, Pause
+        from game_packs.sgbh.tasks.daily.daily import gather_round, daily_actions, Pause
         self.title,self.text,self.screen = "日常任务","同盟捐助20次18/20",page(393)
         self.main.policy = replace(self.main.policy,main_objectives=("同盟捐助",))
         d = Mock(reader=self.reader,frame=self.frame,tap=self.tap,stop=self.stop,log=self.log)
         def unstable(bot):
             bot.donation_not_started = True
             raise Pause("同盟 · 等待返回同盟首页")
-        with gather_round(), patch("return_path.restore_known",return_value=True), \
-                patch("alliance_daily.report_donation",side_effect=unstable) as donate:
+        with gather_round(), patch("game_packs.sgbh.navigation.return_path.restore_known",return_value=True), \
+                patch("game_packs.sgbh.tasks.alliance.alliance_daily.report_donation",side_effect=unstable) as donate:
             follow = daily_actions(d,self.main.policy,("同盟捐助",))
             self.assertTrue(follow(self.screen,self.candidates()))
             self.assertFalse(follow(self.screen,self.candidates()))
@@ -252,7 +250,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.main.policy = replace(self.main.policy, alliance_donation_limit=0)
         self.assertFalse(self.follow())
         self.main.policy = replace(self.main.policy, alliance_donation_limit=20)
-        with patch("alliance_daily.report_donation") as run:
+        with patch("game_packs.sgbh.tasks.alliance.alliance_daily.report_donation") as run:
             self.assertTrue(self.follow())
             self.assertFalse(self.follow())
             run.assert_called_once_with(self.daily.return_value)
@@ -265,7 +263,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.main.policy = replace(self.main.policy, main_objectives=("招募",))
         self.assertFalse(self.follow())
         self.title = "日常任务"
-        with patch("recruitment.recruit") as run:
+        with patch("game_packs.sgbh.tasks.daily.recruitment.recruit") as run:
             self.assertTrue(self.follow())
             self.assertFalse(self.follow())
             run.assert_called_once_with(self.main, self.daily.return_value)
@@ -276,15 +274,15 @@ class GoalNavigationTests(unittest.TestCase):
         self.main.policy = replace(self.main.policy,main_objectives=("科研",))
         daily = self.daily.return_value
         daily.count.side_effect = [0,1]
-        with patch("research.accelerate",return_value=8) as run:
+        with patch("game_packs.sgbh.tasks.city.research.accelerate",return_value=8) as run:
             self.assertTrue(self.follow())
             self.main.tried.clear()
             self.assertFalse(self.follow())
             run.assert_called_once_with(self.main,daily,"科研加速·日常任务·研究1次科技·0/1")
         self.tap.assert_called_once_with(400,463,3)
         self.main.leave.assert_not_called()
-        from research import check_progress
-        with patch("research.Daily",return_value=daily):
+        from game_packs.sgbh.tasks.city.research import check_progress
+        with patch("game_packs.sgbh.tasks.city.research.Daily",return_value=daily):
             check_progress(self.main,self.phone,self.screen,self.title)
             daily.confirm.assert_not_called()
             self.text = "研究1次科技1/1"
@@ -344,7 +342,7 @@ class GoalNavigationTests(unittest.TestCase):
                                        gather_continue_after_pending=enabled)
             bot.report_gather.reset_mock()
             bot.report_gather.side_effect = [None,True]
-            with patch("quest.available_world_march",return_value=count) as queue:
+            with patch("game_packs.sgbh.tasks.report.quest.available_world_march",return_value=count) as queue:
                 for name,expected in (("食物",True),("食物",False),("木材",wood),("煤",False)):
                     self.text = f"采集75000单位的{name}0/75000"
                     self.assertEqual(self.follow(),expected)
@@ -443,7 +441,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.assertGreater(self.phone.request.call_count, 0)
 
     def test_recover_one_failed_objective_without_replaying_it(self):
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         self.main.recover_map = Mock()
         self.daily.return_value.report_arena.side_effect = ReportRetry("页面未返回")
         self.scan()
@@ -454,7 +452,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.main.policy = replace(self.main.policy,main_objectives=("武将",))
         self.text = "将1名武将提升至70级0/1"
         turn = SimpleNamespace(blocked=False,used=set(),plan=dict(version=1,level=[]))
-        with patch("hero_plan.active",return_value=turn):
+        with patch("game_packs.sgbh.tasks.hero.hero_plan.active",return_value=turn):
             self.assertFalse(self.follow())
             self.tap.assert_not_called()
             self.assertIn("升级顺序为空",str(self.log.call_args))
@@ -467,7 +465,7 @@ class GoalNavigationTests(unittest.TestCase):
         for invalid in ("4星2阶1/1","4星0阶0/1","4星5阶0/1","5星1阶0/1","4星2阶0/2"):
             self.assertIsNone(parse_goal("培养1个武将至"+invalid))
         turn = SimpleNamespace(blocked=False,used=set(),plan=dict(version=1,star=[]))
-        with patch("hero_plan.active",return_value=turn),patch("hero_walk.cultivate") as cultivate:
+        with patch("game_packs.sgbh.tasks.hero.hero_plan.active",return_value=turn),patch("game_packs.sgbh.tasks.hero.hero_walk.cultivate") as cultivate:
             self.assertFalse(self.follow())
             self.assertIn("升星顺序为空",str(self.log.call_args))
             turn.plan["star"] = ["d"]
@@ -483,7 +481,7 @@ class GoalNavigationTests(unittest.TestCase):
         self.assertTrue(self.follow())
         self.main.hero.assert_called_once_with(1,65)
         self.text = "培养3个武将至4星2/3"
-        with patch("guided_star.promote") as promote:
+        with patch("game_packs.sgbh.tasks.hero.guided_star.promote") as promote:
             self.assertTrue(self.follow())
             promote.assert_called_once_with(self.main,self.daily.return_value,4,stage=0)
             self.assertFalse(self.follow())
@@ -492,7 +490,7 @@ class GoalNavigationTests(unittest.TestCase):
 
     def test_account_equipment_goals_use_separate_visits(self):
         turn = SimpleNamespace(blocked=False, used=set(), plan=dict(version=2, enhance=[], forge=["b"]))
-        with patch("hero_plan.active", return_value=turn):
+        with patch("game_packs.sgbh.tasks.hero.hero_plan.active", return_value=turn):
             self.text = "进行装备强化1次0/1"
             self.assertFalse(self.follow())
             turn.plan["enhance"] = ["a"]

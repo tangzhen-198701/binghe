@@ -9,12 +9,12 @@ from unittest.mock import Mock, call, patch
 import cv2
 import numpy as np
 
-from daily import Daily
-from gameplay import current_rules, rule_session
-from map_controls import _icon, mall_back_point
-from promotions import PromotionGuard, promotion_close
-from quest import reference
-from rogue import run_rogue
+from game_packs.sgbh.tasks.daily.daily import Daily
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.vision.map_controls import _icon, mall_back_point
+from game_packs.sgbh.navigation.promotions import PromotionGuard, promotion_close
+from game_packs.sgbh.tasks.report.quest import reference
+from game_packs.sgbh.tasks.world.rogue import run_rogue
 
 
 def corner(image,x,y):
@@ -30,6 +30,15 @@ def offer(x=422,y=117,*,illustrated=True):
         image[286:324,40:430] = (19,40,170)
         image[330:608,55:423] = (175,209,245)
     image[658:712,151:325] = (18,180,250)
+    return image
+
+
+def two_day_offer(x=450,y=74):
+    image = np.full((846,476,3),(169,80,40),np.uint8)
+    for a,b in ((-11,11),(11,-11)):
+        cv2.line(image,(x-11,y+a),(x+11,y+b),(175,215,243),7)
+    image[200:233,290:460] = (199,113,0)
+    image[729:789,131:345] = (18,180,250)
     return image
 
 
@@ -65,6 +74,49 @@ class Promotions(TestCase):
             scaled = cv2.resize(cv2.resize(offer(),(width,round(width*16/9))),(476,846))
             x,y = promotion_close(scaled,self.reader)
             self.assertLessEqual(max(abs(x-422),abs(y-117)),2)
+
+    def test_two_day_offer_only_closes_confirmed_cross(self):
+        page = two_day_offer()
+        self.reader.read.side_effect = ["立即获得","次日获得","前往充值",""] * 2
+        self.assertIs(self.clear(page,page.copy(),self.world),self.world)
+        self.click.assert_called_once_with(450,74)
+
+    def test_repeated_numbered_frame_cannot_confirm_or_repeat_close(self):
+        class Frame(np.ndarray):
+            pass
+        def numbered(serial):
+            page = two_day_offer().view(Frame)
+            page.metadata = {"frame_id":serial}
+            return page
+        self.reader.read.side_effect = ["立即获得","次日获得","前往充值",""] * 8
+        with self.assertRaises(self.loading):
+            self.clear(numbered(7),numbered(7),self.world)
+        self.click.assert_not_called()
+        with self.assertRaises(self.loading):
+            self.clear(numbered(8),numbered(9),numbered(9),numbered(10),self.world)
+        self.click.assert_called_once_with(450,74)
+
+    def test_two_day_offer_rejects_partial_ambiguous_and_conflicting_evidence(self):
+        page = two_day_offer()
+        good = ["立即获得","次日获得","前往充值",""]
+        for index,conflict in enumerate(("", "次日领取", "确认支付", "是否确认购买")):
+            data = good.copy()
+            data[index] = conflict
+            self.reader.read.side_effect = data
+            self.assertIsNone(promotion_close(page,self.reader))
+        duplicate = page.copy()
+        duplicate[:128,355:405] = page[:128,425:475]
+        for bad in (duplicate,two_day_offer(390,74),page//2):
+            self.reader.read.side_effect = good
+            self.assertIsNone(promotion_close(bad,self.reader))
+        for region in (np.s_[:120],np.s_[200:233,290:370],np.s_[729:789]):
+            bad = page.copy()
+            bad[region] = 0
+            self.reader.read.side_effect = good
+            self.assertIsNone(promotion_close(bad,self.reader))
+        self.reader.read.side_effect = good + ["立即获得","次日获得","确认支付",""]
+        self.clear(page,page.copy())
+        self.click.assert_not_called()
 
     def test_generic_offer_follows_moved_x_and_changed_text(self):
         page = offer(405,174,illustrated=False)
@@ -148,8 +200,8 @@ class Promotions(TestCase):
             def hunt(task,phone,rules,stop,log,frame,*args):
                 self.assertIs(frame(),self.world)
             with rule_session(replace(current_rules(),dismiss_promotions=enabled)), \
-                    patch("daily.Reader",return_value=self.reader), patch("quest.hunt",side_effect=hunt), \
-                    patch("web_ready.wait_ready",side_effect=ready):
+                    patch("game_packs.sgbh.tasks.daily.daily.Reader",return_value=self.reader), patch("game_packs.sgbh.tasks.report.quest.hunt",side_effect=hunt), \
+                    patch("game_packs.sgbh.navigation.web_ready.wait_ready",side_effect=ready):
                 def run():
                     return run_rogue(dict(raid3=True,continuous=True),phone,vision,rules,
                                      self.stop,self.log,dry)
@@ -185,8 +237,8 @@ class Promotions(TestCase):
             self.assertTrue(predicate(page))
             return page
         with rule_session(replace(current_rules(),return_from_mall=enabled,dismiss_promotions=False)), \
-                patch("daily.Reader",return_value=self.reader), patch("quest.hunt",side_effect=hunt), \
-                patch("web_ready.wait_ready",side_effect=ready):
+                patch("game_packs.sgbh.tasks.daily.daily.Reader",return_value=self.reader), patch("game_packs.sgbh.tasks.report.quest.hunt",side_effect=hunt), \
+                patch("game_packs.sgbh.navigation.web_ready.wait_ready",side_effect=ready):
             run_rogue(dict(raid3=True,continuous=True),self.phone,vision,rules,
                       self.stop,self.log,dry)
         rules.reserve.assert_not_called()

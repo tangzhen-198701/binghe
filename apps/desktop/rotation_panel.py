@@ -12,8 +12,8 @@ from tkinter import ttk, messagebox, simpledialog
 
 from account_pool import SETTINGS, load_settings, profile, open_account, supervise, recent_log
 from connection_modes import LABELS, Target
-from gameplay import load_rules
-from rotation import Rotation
+from game_packs.sgbh.policies.gameplay import load_rules
+from scheduler.rotation import Rotation
 
 
 class RotationPanel:

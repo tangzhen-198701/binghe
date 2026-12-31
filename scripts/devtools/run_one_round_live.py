@@ -13,9 +13,9 @@ sys.path[:0] = [str(ROOT / p) for p in ("packages/core","packages/device","apps/
 from browser_connection import BrowserConnection
 from device import Vision
 from devtools.round_file import render
-from gameplay import load_rules, rule_session, MENGHUO_POLL
-from plan_executor import TaskExecutor
-from plan_settings import plan_rows, poll_options
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session, MENGHUO_POLL
+from game_packs.sgbh.execution.plan_executor import TaskExecutor
+from game_packs.sgbh.policies.plan_settings import plan_rows, poll_options
 
 
 class Log:
@@ -95,8 +95,8 @@ def main():
             if args.bandit_only:
                 task["bandit_only"] = True
             if args.resume_report:
-                from runner import run_task_plan
-                from extra_tasks import prepare_start
+                from game_packs.sgbh.execution.runner import run_task_plan
+                from game_packs.sgbh.tasks.treasure.extra_tasks import prepare_start
                 with executor.daily_session(browser) as daily:
                     prepare_start(daily)
                 def visit(number,run_report):

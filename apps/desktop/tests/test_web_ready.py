@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock
-from web_ready import reload_map, wait_ready
+from game_packs.sgbh.navigation.web_ready import reload_map, wait_ready
 from browser_connection import PageLoading
 
 
@@ -71,12 +71,12 @@ class LoadingTest(unittest.TestCase):
 class ScanRecoveryTest(unittest.TestCase):
     def test_combined_loading_timeout_yields_instead_of_repeating_report(self):
         from unittest.mock import patch
-        from quest import ReportTurn
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.report.quest import ReportTurn
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, stop = Mock(mode="background"), Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         turn = ReportTurn()
-        with patch("daily.Reader"), patch("web_ready.wait_ready", side_effect=PageLoading("未显示地图")) as ready:
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader"), patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=PageLoading("未显示地图")) as ready:
             run_rogue({"continuous": True, "report_turn": turn}, phone, Mock(), Mock(), stop, Mock(), False)
         self.assertTrue(turn.deferred)
         ready.assert_called_once()
@@ -85,10 +85,10 @@ class ScanRecoveryTest(unittest.TestCase):
 
     def test_loading_timeout_waits_again_without_repeating_network_tap(self):
         from unittest.mock import patch
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, stop = Mock(mode="background"), Mock()
         stop.wait.return_value = stop.is_set.return_value = False
-        with patch("daily.Reader"), patch("web_ready.wait_ready",
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader"), patch("game_packs.sgbh.navigation.web_ready.wait_ready",
                 side_effect=[PageLoading("未显示地图"), InterruptedError]) as ready:
             with self.assertRaises(InterruptedError):
                 run_rogue({"continuous": True}, phone, Mock(), Mock(), stop, Mock(), False)
@@ -99,7 +99,7 @@ class ScanRecoveryTest(unittest.TestCase):
     def test_third_scroll_crash_rechecks_queue_without_dispatch(self):
         from unittest.mock import patch
         from browser_connection import PageCrashed
-        from quest import hunt, Quest
+        from game_packs.sgbh.tasks.report.quest import hunt, Quest
         import numpy as np
 
         phone, rules, stop, tap = Mock(mode="background"), Mock(), Mock(), Mock()
@@ -111,16 +111,16 @@ class ScanRecoveryTest(unittest.TestCase):
         phone.request.side_effect = [True, True, PageCrashed("Target crashed"), True]
         def require(ok, message):
             self.assertTrue(ok, message)
-        import quest
+        from game_packs.sgbh.tasks.report import quest
         original = quest.read_task
         def scan(*args, **kwargs):
             if phone.request.call_count:
                 return [Quest(17, 1, 1)]
             return original(*args, **kwargs)
         frames = iter([frame, frame, frame, frame, frame, frame-10, frame-20, frame-30])
-        with patch("quest.queue_count", return_value="0/3") as queue, patch(
-                "quest.task_control", return_value=(30, 600)), patch(
-                "quest.read_task", side_effect=scan) as read:
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", return_value="0/3") as queue, patch(
+                "game_packs.sgbh.tasks.report.quest.task_control", return_value=(30, 600)), patch(
+                "game_packs.sgbh.tasks.report.quest.read_task", side_effect=scan) as read:
             hunt({"name":"流寇"}, phone, rules, stop, Mock(), lambda: next(frames,frame),
                  lambda im,n,*args: n == 34, tap, require, reader)
         self.assertEqual([c.args[0] for c in phone.request.call_args_list],

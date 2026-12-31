@@ -5,9 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
-import hero_panel as ui
-import hero_plan as plans
-from hero_walk import encode
+from sgbh_ui import hero_panel as ui
+from game_packs.sgbh.tasks.hero import hero_plan as plans
+from game_packs.sgbh.tasks.hero.hero_walk import encode
 
 
 class HeroPanelTests(unittest.TestCase):

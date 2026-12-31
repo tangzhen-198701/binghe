@@ -2,10 +2,10 @@ import unittest
 from unittest.mock import Mock, patch
 import numpy as np
 
-import academy
-import beacon
-import hero_training
-import quest
+from game_packs.sgbh.tasks.city import academy
+from game_packs.sgbh.tasks.beacon import beacon
+from game_packs.sgbh.tasks.hero import hero_training
+from game_packs.sgbh.tasks.report import quest
 from test_beacon import board, canvas
 
 
@@ -30,8 +30,8 @@ class AfternoonReplay(unittest.TestCase):
         task,phone = Mock(last_image=page),Mock()
         task.stop.wait.return_value = task.stop.is_set.return_value = False
         task.reader.labels.side_effect = lambda im: [("出征队列",38,337)] if im.shape[1]<=240 else []
-        with patch("academy._collapse",return_value=(252,379)),patch("academy.queue_map",return_value="城内"), patch(
-                "academy._stable",side_effect=[None,("研究中",None)]):
+        with patch("game_packs.sgbh.tasks.city.academy._collapse",return_value=(252,379)),patch("game_packs.sgbh.tasks.city.academy.queue_map",return_value="城内"), patch(
+                "game_packs.sgbh.tasks.city.academy._stable",side_effect=[None,("研究中",None)]):
             academy.find_research_row(task,phone,page)
         phone.request.assert_called_once_with("scrollTown",direction="up")
 

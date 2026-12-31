@@ -14,14 +14,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ("packages/core", "packages/device")]
 
 from browser_connection import BrowserConnection
-from daily import Daily, Reader
-from frame_diagnostics import failure
-from gameplay import current_rules, rule_session
-from home_actions import home_session
-from polling import run_poll
-from quest import welcome
-from town_queue import queue_map
-from web_ready import wait_ready
+from game_packs.sgbh.tasks.daily.daily import Daily, Reader
+from infrastructure.frame_diagnostics import failure
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.navigation.home_actions import home_session
+from game_packs.sgbh.execution.polling import run_poll
+from game_packs.sgbh.tasks.report.quest import welcome
+from game_packs.sgbh.navigation.town_queue import queue_map
+from game_packs.sgbh.navigation.web_ready import wait_ready
 
 
 def check_failed(message):

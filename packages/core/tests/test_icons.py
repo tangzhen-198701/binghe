@@ -4,12 +4,12 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from quest import ReportRetry, active_plus, control, open_search, reference, search_icon, search_panel
+from game_packs.sgbh.tasks.report.quest import ReportRetry, active_plus, control, open_search, reference, search_icon, search_panel
 
 
 class IconTests(unittest.TestCase):
     def test_welcome_requires_heading_and_claim_button_together(self):
-        from quest import welcome
+        from game_packs.sgbh.tasks.report.quest import welcome
         image = reference("raidwelcome")
         self.assertTrue(welcome(image))
         for start, end in [(120,225), (610,710)]:
@@ -44,7 +44,7 @@ class IconTests(unittest.TestCase):
         self.assertEqual(active_plus(panel), (350, 515))
 
     def test_shifted_controls(self):
-        from quest import task_control
+        from game_packs.sgbh.tasks.report.quest import task_control
         for n, name in [(34, "头像"), (7, "加级"), (7, "搜索"), (31, "出征")]:
             image = reference(f"raid{n}")
             shifted = cv2.copyMakeBorder(image, 37, 0, 66, 0, cv2.BORDER_CONSTANT)
@@ -80,7 +80,7 @@ class IconTests(unittest.TestCase):
             control(world // 2, "头像")
 
     def test_ornate_avatar_requires_badge_and_bright_rim(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         world = reference("raid34").copy()
         world[14:77,7:70] = game_sample("avatar_ornate")
         self.assertEqual(control(world,"头像"),(38,45))
@@ -105,7 +105,7 @@ class IconTests(unittest.TestCase):
                 control(image, "头像")
 
     def test_drawer_covers_lens_then_exposes_handle(self):
-        from quest import collapse_arrow
+        from game_packs.sgbh.tasks.report.quest import collapse_arrow
         world = reference("raid34").copy()
         drawer = world.copy()
         arrow = reference("collapse_queue")
@@ -199,7 +199,7 @@ class IconTests(unittest.TestCase):
         self.assertTrue(58 <= x < 68 and 241 < y < 281)
 
     def test_distant_target_badge_left_of_lit_town_caption(self):
-        from map_controls import town_point
+        from game_packs.sgbh.vision.map_controls import town_point
         world = np.zeros_like(reference("raid34"))
         world[802:838,384:436] = reference("raid34")[802:838,384:436]
         self.assertIsNone(town_point(world))
@@ -211,7 +211,7 @@ class IconTests(unittest.TestCase):
         self.assertIsNone(town_point(world))
 
     def test_night_town_uses_tower_base_and_caption_together(self):
-        from quest import town_button
+        from game_packs.sgbh.tasks.report.quest import town_button
         world = reference("raid34")
         night = world.copy()
         night[722:,350:] = (92, 64, 45)
@@ -227,7 +227,7 @@ class IconTests(unittest.TestCase):
         self.assertFalse(town_button(city))
 
     def test_city_retry_needs_stable_exit_caption_and_stops_on_town(self):
-        from quest import enter_world, town_button
+        from game_packs.sgbh.tasks.report.quest import enter_world, town_button
         city,world = reference("raid35"),reference("raid6")
         self.assertFalse(town_button(city))
         self.assertTrue(town_button(world))
@@ -238,7 +238,7 @@ class IconTests(unittest.TestCase):
         self.assertGreater(tap.call_args.args[1],tap.call_args_list[0].args[1])
 
     def test_city_does_not_retry_through_overlay_or_forever(self):
-        from quest import enter_world, town_button
+        from game_packs.sgbh.tasks.report.quest import enter_world, town_button
         city = reference("raid35")
         for frame,clicks in [(np.zeros_like(city),1),(city,3)]:
             tap = Mock()

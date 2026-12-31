@@ -3,9 +3,9 @@ from unittest import TestCase
 
 import numpy as np
 
-from gameplay import current_rules, rule_session
-from quest import game_sample
-from task_guides import fingertips, near_target
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.report.quest import game_sample
+from game_packs.sgbh.vision.task_guides import fingertips, near_target
 
 
 class TaskGuideTests(TestCase):

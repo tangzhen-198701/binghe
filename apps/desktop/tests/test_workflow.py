@@ -37,8 +37,8 @@ class Workflow(unittest.TestCase):
         )
 
     def test_daily_children_defaults_persistence_and_master(self):
-        from gameplay import DAILY_ITEMS
-        from task_board import TaskBoard
+        from game_packs.sgbh.policies.gameplay import DAILY_ITEMS
+        from sgbh_ui.task_board import TaskBoard
         board = self.ui.board
         self.assertEqual(tuple(board.daily_checks), DAILY_ITEMS)
         self.assertTrue(set(DAILY_ITEMS) <= set(dict(board.selected())["每日任务"]))
@@ -89,9 +89,9 @@ class Workflow(unittest.TestCase):
                 control.invoke()
 
     def test_alliance_migration_and_explicit_stop(self):
-        from gameplay import ALLIANCE_OPTIONS, BUILDING_ORDER
-        from task_board import plan_rows
-        from poll_board import poll_options
+        from game_packs.sgbh.policies.gameplay import ALLIANCE_OPTIONS, BUILDING_ORDER
+        from sgbh_ui.task_board import plan_rows
+        from sgbh_ui.poll_board import poll_options
         board = self.ui.board
         poll = board.poll
         self.assertEqual(list(board.options["每日任务"]), ["演武场","每日必做"])
@@ -117,8 +117,8 @@ class Workflow(unittest.TestCase):
         self.assertFalse(set(poll.selection()["items"]).intersection(ALLIANCE_OPTIONS))
 
     def test_campaign_migrates_once_and_is_independent_of_alliance(self):
-        from gameplay import BUILDING_ORDER, CAMPAIGN_POLL
-        from poll_board import poll_options
+        from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, CAMPAIGN_POLL
+        from sgbh_ui.poll_board import poll_options
         poll = self.ui.board.poll
         poll.alliance.invoke()
         self.assertIn(CAMPAIGN_POLL, poll.selection()["items"])
@@ -129,8 +129,8 @@ class Workflow(unittest.TestCase):
         self.assertIn(CAMPAIGN_POLL, poll_options(saved, None, BUILDING_ORDER)["items"])
 
     def test_march_gift_migrates_once_and_respects_selection(self):
-        from gameplay import BUILDING_ORDER, MARCH_POLL
-        from poll_board import poll_options
+        from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, MARCH_POLL
+        from sgbh_ui.poll_board import poll_options
         poll = self.ui.board.poll
         self.assertIn(MARCH_POLL, poll.selection()["items"])
         poll.options[MARCH_POLL].invoke()
@@ -146,7 +146,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(active, [False, True])
 
     def test_free_healing_persists_independently(self):
-        from gameplay import HEAL_POLL
+        from game_packs.sgbh.policies.gameplay import HEAL_POLL
         poll = self.ui.board.poll
         poll.alliance.invoke()
         self.assertEqual(poll.selection()["items"][-1], HEAL_POLL)
@@ -154,7 +154,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn(HEAL_POLL, app.App(self.win).board.poll.selection()["items"])
 
     def test_resident_work_independent_of_gifts_and_alliance(self):
-        from gameplay import WORK_POLL
+        from game_packs.sgbh.policies.gameplay import WORK_POLL
         poll = self.ui.board.poll
         poll.alliance.invoke()
         poll.options["居民献礼"].invoke()
@@ -163,7 +163,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn(WORK_POLL, app.App(self.win).board.poll.selection()["items"])
 
     def test_nobility_poll_defaults_on_and_remembers_opt_out_without_alliance(self):
-        from gameplay import NOBILITY_POLL
+        from game_packs.sgbh.policies.gameplay import NOBILITY_POLL
         poll = self.ui.board.poll
         self.assertIn(NOBILITY_POLL, poll.selection()["items"])
         poll.alliance.invoke()
@@ -174,7 +174,7 @@ class Workflow(unittest.TestCase):
         self.assertIn(NOBILITY_POLL, app.App(self.win).board.poll.selection()["items"])
 
     def test_mail_poll_defaults_off_and_persists_independently(self):
-        from gameplay import MAIL_POLL
+        from game_packs.sgbh.policies.gameplay import MAIL_POLL
         poll = self.ui.board.poll
         self.assertNotIn(MAIL_POLL, poll.selection()["items"])
         poll.alliance.invoke()
@@ -187,8 +187,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn(MAIL_POLL, app.App(self.win).board.poll.selection()["items"])
 
     def test_poll_recruit_saved_choice_and_upgrade(self):
-        from gameplay import BUILDING_ORDER, RECRUIT_POLL
-        from poll_board import poll_options
+        from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, RECRUIT_POLL
+        from sgbh_ui.poll_board import poll_options
         poll = self.ui.board.poll
         self.assertIn(RECRUIT_POLL,poll.selection()["items"])
         poll.options[RECRUIT_POLL].invoke()
@@ -250,8 +250,8 @@ class Workflow(unittest.TestCase):
         for key,name in zip(("daily","caravan","treasure","beacon"),app.TASK_OPTIONS):
             self.enterContext(patch.object(a,key+"_step",side_effect=lambda *args,n=name,**kwargs:calls.append(n)))
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno",return_value=True), \
-                patch("runner._wait_between_reports",side_effect=[False,True,False,True]) as wait, \
-                patch("runner.cycle",side_effect=lambda *args:calls.append("任务奏报")):
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",side_effect=[False,True,False,True]) as wait, \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *args:calls.append("任务奏报")):
             a.run(False)
             self.wait()
             self.assertEqual(calls,list(app.TASK_OPTIONS)*2)
@@ -264,8 +264,8 @@ class Workflow(unittest.TestCase):
             self.assertEqual(calls,["任务奏报",*list(app.TASK_OPTIONS)[:-1]]*2)
 
     def test_pending_report_yields_to_later_groups_and_revisits_only_selected_children(self):
-        from daily import Pause
-        from quest import Quest
+        from game_packs.sgbh.tasks.daily.daily import Pause
+        from game_packs.sgbh.tasks.report.quest import Quest
         a = self.ui
         self.choose("每日任务","商队","任务奏报","寻宝")
         a.board.move("任务奏报",-2)
@@ -280,8 +280,8 @@ class Workflow(unittest.TestCase):
             events.append("核实" if turn.pending else "出征")
             turn.pending = Quest(18,17,40,"支线任务")
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno",return_value=True), \
-                patch("runner._wait_between_reports",side_effect=[False,True]), \
-                patch("runner.cycle",side_effect=cycle), patch.object(a,"restore_map") as restore, \
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",side_effect=[False,True]), \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=cycle), patch.object(a,"restore_map") as restore, \
                 patch.object(a,"daily_step",side_effect=lambda *_,**kw:events.append("每日")), \
                 patch.object(a,"caravan_step",side_effect=cart), patch.object(a,"beacon_step") as beacon, \
                 patch.object(a,"treasure_step",side_effect=lambda browser,preview,items:events.extend(items)):
@@ -297,7 +297,7 @@ class Workflow(unittest.TestCase):
         a.phone.mode = "background"
         steps = []
         with patch("app.messagebox.askyesno",return_value=True), \
-                patch("plan_executor.Daily"),patch("extra_tasks.prepare_start",side_effect=lambda d:steps.append("返回")), \
+                patch("game_packs.sgbh.execution.plan_executor.Daily"),patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start",side_effect=lambda d:steps.append("返回")), \
                 patch.object(a,"daily_step",side_effect=lambda *args,**kw:steps.append("每日")):
             a.run(False)
             self.wait()
@@ -307,9 +307,9 @@ class Workflow(unittest.TestCase):
             self.assertEqual(steps,["返回","每日","每日"])
 
     def test_start_replays_beacon_reward_and_map_before_report(self):
-        from beacon import sample
-        from quest import reference
-        from daily import Daily
+        from game_packs.sgbh.tasks.beacon.beacon import sample
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.daily.daily import Daily
         from unittest.mock import Mock
         self.choose("烽火台","任务奏报")
         a = self.ui
@@ -339,9 +339,9 @@ class Workflow(unittest.TestCase):
                 taps.append((x,y))
         a.phone.mode = "background"
         with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
-                patch("plan_executor.Daily",Playback),patch("plan_executor.Reader",return_value=Mock()), \
-                patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle",side_effect=lambda *args:taps.append("奏报")):
+                patch("game_packs.sgbh.execution.plan_executor.Daily",Playback),patch("game_packs.sgbh.execution.plan_executor.Reader",return_value=Mock()), \
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *args:taps.append("奏报")):
             a.run(False)
             self.wait()
         self.assertEqual(taps,[(30,628),(208,215),(238,780),(66,802),"奏报"])
@@ -353,10 +353,10 @@ class Workflow(unittest.TestCase):
         a.board.move("任务奏报",-1)
         calls = []
         with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
-                patch("plan_executor.Daily"),patch("beacon.run_beacon",side_effect=lambda *_:calls.append("烽火台")), \
-                patch("beacon.leave_board",side_effect=lambda *_:calls.append("返回")), \
-                patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle",side_effect=lambda *_:calls.append("奏报")):
+                patch("game_packs.sgbh.execution.plan_executor.Daily"),patch("game_packs.sgbh.tasks.beacon.beacon.run_beacon",side_effect=lambda *_:calls.append("烽火台")), \
+                patch("game_packs.sgbh.tasks.beacon.beacon.leave_board",side_effect=lambda *_:calls.append("返回")), \
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *_:calls.append("奏报")):
             a.run(False)
             self.wait()
         self.assertEqual(calls,["奏报","烽火台","返回"])
@@ -368,8 +368,8 @@ class Workflow(unittest.TestCase):
         with patch("app.vision.preflight"),patch("app.messagebox.askyesno",return_value=True), \
                 patch.object(a,"beacon_step",side_effect=PageLoading("网页截图超时")) as beacon, \
                 patch.object(a,"restore_map") as restore, \
-                patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle",return_value=None) as report:
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle",return_value=None) as report:
             a.run(False)
             self.wait()
             beacon.assert_called_once()
@@ -384,23 +384,23 @@ class Workflow(unittest.TestCase):
             order.append("每日任务")
             raise app.CaptureTimeout("网页截图超时，等待页面就绪")
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
-                patch("extra_tasks.prepare_start"), patch.object(a,"daily_step", side_effect=search), \
+                patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"), patch.object(a,"daily_step", side_effect=search), \
                 patch.object(a,"caravan_step", side_effect=lambda *args: order.append("商队")), \
                 patch.object(a,"treasure_step", side_effect=lambda *args: order.append("寻宝")), \
                 patch.object(a,"beacon_step", side_effect=lambda *args, **kw: order.append("烽火台")), \
-                patch("web_ready.reload_map", side_effect=lambda *args: order.append("刷新")), \
-                patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle",side_effect=lambda *args: order.append("任务奏报")):
+                patch("game_packs.sgbh.navigation.web_ready.reload_map", side_effect=lambda *args: order.append("刷新")), \
+                patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *args: order.append("任务奏报")):
             a.run(False)
             self.wait()
         self.assertEqual(order,["每日任务","刷新","商队","寻宝","烽火台","任务奏报"])
         self.assertIn("本轮暂缓",a.log.get("1.0","end"))
 
     def test_gift_decision_keeps_dialog_open_and_stops_next_group(self):
-        from daily import ManualDecision
+        from game_packs.sgbh.tasks.daily.daily import ManualDecision
         a = self.ui
         plan = [("商队",("同盟商队",)),("寻宝",())]
-        with patch("extra_tasks.prepare_start"), patch.object(a,"restore_map") as restore, \
+        with patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"), patch.object(a,"restore_map") as restore, \
                 patch.object(a,"caravan_step",side_effect=ManualDecision("送礼后等待玩家决定")), \
                 patch.object(a,"treasure_step") as treasure:
             with self.assertRaises(ManualDecision):
@@ -409,13 +409,13 @@ class Workflow(unittest.TestCase):
         treasure.assert_not_called()
 
     def test_interrupted_daily_panel_does_not_cancel_subsequent_groups(self):
-        from quest import ReportRetry, IncompleteReport
+        from game_packs.sgbh.tasks.report.quest import ReportRetry, IncompleteReport
         a = self.ui
         a.phone.mode = "background"
         plan = [("每日任务",("每日必做",)),("商队",("我的商队",))]
         for error in (IncompleteReport("日常任务已扫描16屏，仍未确认到底，暂停"), ReportRetry("任务面板未就绪"),app.PageLoading("游戏画布未就绪或被遮挡，等待页面就绪")):
-            with patch("extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error) as step, \
-                    patch.object(a,"restore_map") as restore,patch("web_ready.wait_ready") as wait, \
+            with patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error) as step, \
+                    patch.object(a,"restore_map") as restore,patch("game_packs.sgbh.navigation.web_ready.wait_ready") as wait, \
                     patch.object(a,"caravan_step") as caravan:
                 a.execute_plan(a.phone,plan,None,0)
             step.assert_called_once()
@@ -426,8 +426,8 @@ class Workflow(unittest.TestCase):
     def test_timeout_after_refresh_only_waits_for_a_verified_map(self):
         a = self.ui
         with patch.object(a.stop, "wait", return_value=False), \
-                patch("web_ready.reload_map", side_effect=app.CaptureTimeout()) as reload, \
-                patch("web_ready.wait_ready", side_effect=[app.CaptureTimeout(), True]) as wait:
+                patch("game_packs.sgbh.navigation.web_ready.reload_map", side_effect=app.CaptureTimeout()) as reload, \
+                patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=[app.CaptureTimeout(), True]) as wait:
             a.restore_map(a.phone, capture_timeout=True)
         reload.assert_called_once()
         self.assertEqual(wait.call_count, 2)
@@ -438,13 +438,13 @@ class Workflow(unittest.TestCase):
         plan = [("每日任务",("每日必做",)),("商队",("我的商队",))]
         for dry, error in ((True,app.CaptureTimeout()), (False,app.LoginRequired()),
                            (False,app.PageLoading("页面被遮挡"))):
-            with patch("extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error), \
+            with patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"), patch.object(a,"daily_step",side_effect=error), \
                     patch.object(a,"restore_map") as restore, self.assertRaises(type(error)):
                 a.execute_plan(a.phone,plan,None,0,dry=dry)
             restore.assert_not_called()
 
     def test_failed_daily_checks_map_and_still_reaches_beacon(self):
-        from daily import Pause
+        from game_packs.sgbh.tasks.daily.daily import Pause
         self.choose("每日任务","烽火台")
         a = self.ui
         with patch("app.messagebox.askyesno",return_value=True), \
@@ -465,7 +465,7 @@ class Workflow(unittest.TestCase):
         path = app.root / "invalid.json"
         path.write_text('{"version":false}', encoding="utf8")
         self.choose("烽火台")
-        with patch("gameplay.RULES_PATH", path):
+        with patch("game_packs.sgbh.policies.gameplay.RULES_PATH", path):
             a.run(False)
         self.assertFalse(a.running)
         a.poll()
@@ -503,7 +503,7 @@ class Workflow(unittest.TestCase):
         a.phone.click.assert_not_called()
 
     def test_combined_run_respects_higher_personal_reserves_from_first_action(self):
-        from gameplay import current_rules
+        from game_packs.sgbh.policies.gameplay import current_rules
         a = self.ui
         self.choose("烽火台","任务奏报")
         a.build_refill.invoke()
@@ -514,9 +514,9 @@ class Workflow(unittest.TestCase):
         def capture(*args, **kwargs):
             snapshots.append(current_rules())
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
-                patch("plan_executor.Daily"), patch("beacon.run_beacon", side_effect=capture), \
-                patch("beacon.leave_board"), patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle", side_effect=capture):
+                patch("game_packs.sgbh.execution.plan_executor.Daily"), patch("game_packs.sgbh.tasks.beacon.beacon.run_beacon", side_effect=capture), \
+                patch("game_packs.sgbh.tasks.beacon.beacon.leave_board"), patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle", side_effect=capture):
             a.run(False)
             self.wait()
         self.assertEqual(len(snapshots), 2)
@@ -529,7 +529,7 @@ class Workflow(unittest.TestCase):
         a = self.ui
         self.choose("任务奏报")
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
-                patch("plan_executor.run_report"), patch("app.threading.Timer") as timer:
+                patch("game_packs.sgbh.execution.plan_executor.run_report"), patch("app.threading.Timer") as timer:
             a.run(True)
             self.wait()
             timer.assert_not_called()
@@ -540,8 +540,8 @@ class Workflow(unittest.TestCase):
             timer.return_value.cancel.assert_called_once()
 
     def test_caravan_lead_saved_and_used_in_standalone_and_combined_runs(self):
-        from gameplay import current_rules
-        from caravan_levels import qualifies
+        from game_packs.sgbh.policies.gameplay import current_rules
+        from game_packs.sgbh.tasks.caravan.caravan_levels import qualifies
         a = self.ui
         board = a.board
         self.assertEqual(board.caravan_lead.get(), "5")
@@ -599,8 +599,8 @@ class Workflow(unittest.TestCase):
     def test_caravan_standalone_is_read_only_until_confirmed(self):
         a = self.ui
         self.choose("商队")
-        with patch("plan_executor.Daily") as daily, \
-                patch("caravan.run_caravan") as run, patch("plan_executor.run_report") as report, \
+        with patch("game_packs.sgbh.execution.plan_executor.Daily") as daily, \
+                patch("game_packs.sgbh.tasks.caravan.caravan.run_caravan") as run, patch("game_packs.sgbh.execution.plan_executor.run_report") as report, \
                 patch("app.messagebox.askyesno", return_value=False) as confirm:
             a.inspect()
             self.wait()
@@ -623,8 +623,8 @@ class Workflow(unittest.TestCase):
         calls = []
         with patch("app.vision.preflight"), patch("app.messagebox.askyesno", return_value=True), \
                 patch.object(a, "caravan_step") as cart, patch.object(a, "beacon_step") as beacon, \
-                patch("plan_executor.run_report") as report,patch("runner._wait_between_reports",return_value=True), \
-                patch("runner.cycle",side_effect=lambda tasks,browser,*args:calls.append(("奏报",browser,args[-1]))):
+                patch("game_packs.sgbh.execution.plan_executor.run_report") as report,patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True), \
+                patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda tasks,browser,*args:calls.append(("奏报",browser,args[-1]))):
             cart.side_effect = lambda browser, dry, items: calls.append(("商队", browser, dry))
             beacon.side_effect = lambda browser, dry, **kw: calls.append(("烽火台", browser, dry))
             report.side_effect = lambda task, browser, *args, **kw: calls.append(("奏报", browser, kw["preview"]))
@@ -649,9 +649,9 @@ class Workflow(unittest.TestCase):
         a.show()
         self.assertTrue(a.scan_button.instate(["disabled"]))
         beacon = MagicMock()
-        with patch.dict("sys.modules", beacon=beacon), patch("plan_executor.Reader") as reader, \
-                patch("plan_executor.Daily") as daily, patch("plan_executor.execute_daily") as daily_run, \
-                patch("plan_executor.run_report") as raid, patch("app.messagebox.askyesno") as confirm:
+        with patch.dict("sys.modules", {"game_packs.sgbh.tasks.beacon.beacon": beacon}), patch("game_packs.sgbh.execution.plan_executor.Reader") as reader, \
+                patch("game_packs.sgbh.execution.plan_executor.Daily") as daily, patch("game_packs.sgbh.execution.plan_executor.execute_daily") as daily_run, \
+                patch("game_packs.sgbh.execution.plan_executor.run_report") as raid, patch("app.messagebox.askyesno") as confirm:
             a.inspect()
             self.wait()
             a.run(False)
@@ -684,8 +684,8 @@ class Workflow(unittest.TestCase):
             if a.stop.wait(2):
                 raise InterruptedError
         beacon.run_beacon.side_effect = wait_for_stop
-        with patch("app.messagebox.askyesno",return_value=True), patch.dict("sys.modules", beacon=beacon), patch("plan_executor.Reader"), \
-                patch("plan_executor.Daily"), patch("subprocess.Popen"):
+        with patch("app.messagebox.askyesno",return_value=True), patch.dict("sys.modules", {"game_packs.sgbh.tasks.beacon.beacon": beacon}), patch("game_packs.sgbh.execution.plan_executor.Reader"), \
+                patch("game_packs.sgbh.execution.plan_executor.Daily"), patch("subprocess.Popen"):
             a.run(False)
             self.assertTrue(a.running)
             self.assertTrue(all(c.instate(["disabled"]) for c in a.board.checks.values()))
@@ -713,8 +713,8 @@ class Workflow(unittest.TestCase):
                 stop.set()
             return False
 
-        with patch("plan_executor.Daily") as daily, patch("beacon.run_beacon") as board, \
-                patch("beacon.leave_board") as leave, patch("runner.cycle", side_effect=cycle), \
+        with patch("game_packs.sgbh.execution.plan_executor.Daily") as daily, patch("game_packs.sgbh.tasks.beacon.beacon.run_beacon") as board, \
+                patch("game_packs.sgbh.tasks.beacon.beacon.leave_board") as leave, patch("game_packs.sgbh.execution.runner.cycle", side_effect=cycle), \
                 patch("app.messagebox.askyesno", return_value=True):
             board.side_effect = lambda d, preview: calls.append("board")
             leave.side_effect = lambda d: calls.append("leave")
@@ -728,8 +728,8 @@ class Workflow(unittest.TestCase):
         self.enterContext(patch("app.vision.preflight"))
         a = self.ui
         self.choose("烽火台","任务奏报")
-        with patch("plan_executor.Daily"), patch("beacon.run_beacon") as board, \
-                patch("beacon.leave_board") as leave, patch("plan_executor.run_report") as report, \
+        with patch("game_packs.sgbh.execution.plan_executor.Daily"), patch("game_packs.sgbh.tasks.beacon.beacon.run_beacon") as board, \
+                patch("game_packs.sgbh.tasks.beacon.beacon.leave_board") as leave, patch("game_packs.sgbh.execution.plan_executor.run_report") as report, \
                 patch("app.messagebox.askyesno", return_value=False) as confirm:
             a.run(False)
             self.assertIn("今日不再提示",confirm.call_args.args[1])
@@ -759,7 +759,7 @@ class Workflow(unittest.TestCase):
 
     @patch("app.messagebox.askyesno", return_value=True)
     @patch("app.vision.preflight")
-    @patch("runner.cycle", return_value=True)
+    @patch("game_packs.sgbh.execution.runner.cycle", return_value=True)
     def test_run(self, cycle, preflight, confirm):
         a = self.ui
         a.show()
@@ -799,7 +799,7 @@ class Workflow(unittest.TestCase):
 
     @patch("app.messagebox.askyesno", return_value=True)
     @patch("app.vision.preflight")
-    @patch("runner.cycle")
+    @patch("game_packs.sgbh.execution.runner.cycle")
     def test_background_never_activates_desktop(self, cycle, preflight, confirm):
         a = self.ui
         self.choose("任务奏报")

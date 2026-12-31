@@ -7,12 +7,12 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import construction
-from beacon import sample as beacon_sample
-from main_task import MainTask
-from quest import game_sample, reference, report_map
+from game_packs.sgbh.tasks.city import construction
+from game_packs.sgbh.tasks.beacon.beacon import sample as beacon_sample
+from game_packs.sgbh.tasks.report.main_task import MainTask
+from game_packs.sgbh.tasks.report.quest import game_sample, reference, report_map
 from test_construction import supply
-import troop_training as train
+from game_packs.sgbh.tasks.city import troop_training as train
 
 
 def paste(im, icon, x, y):
@@ -58,7 +58,7 @@ def tuntian_panel():
 
 class Training(unittest.TestCase):
     def test_busy_and_partial_queue_have_distinct_poll_reasons(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         rows = {camp:("训练中",None) for camp in train.CAMPS}
         task = Mock(reader=self.reader)
         task.stop.wait.return_value = False
@@ -136,7 +136,7 @@ class Training(unittest.TestCase):
         return self.db.execute("SELECT camp,state FROM troop_training").fetchall()
 
     def test_close_camp_menu_without_readable_camp_name(self):
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         first = np.full((846,476,3),(237,207,191),dtype=np.uint8)
         second = first.copy()
         for image,x in ((first,332),(second,330)):
@@ -155,7 +155,7 @@ class Training(unittest.TestCase):
             self.assertIsNone(train.camp_menu_close(self.reader,first))
         task = Mock(reader=self.reader,stop=self.stop,policy=current_rules())
         task.frame.side_effect = [first,second,self.city,self.city]
-        with patch("troop_training.queue_map",side_effect=lambda im:"城内" if im is self.city else None):
+        with patch("game_packs.sgbh.tasks.city.troop_training.queue_map",side_effect=lambda im:"城内" if im is self.city else None):
             self.assertFalse(train._leave_training(task,None))
         task.click.assert_called_once_with((220,630),1)
 
@@ -163,8 +163,8 @@ class Training(unittest.TestCase):
         self.db.execute("CREATE TABLE troop_training(camp TEXT PRIMARY KEY,state TEXT)")
         task = Mock(reader=self.reader,stop=self.stop)
         task.frame.return_value = self.city
-        with patch("troop_training.training_page",return_value=self.ready), \
-                patch("troop_training._stable",return_value=("待领取",(202,344))):
+        with patch("game_packs.sgbh.tasks.city.troop_training.training_page",return_value=self.ready), \
+                patch("game_packs.sgbh.tasks.city.troop_training._stable",return_value=("待领取",(202,344))):
             self.assertTrue(train.locate_camp(task,Mock(),self.db,"步兵营"))
         self.assertEqual(self.state(),[("步兵营","claiming")])
         task.click.assert_called_once_with((202,344),2)

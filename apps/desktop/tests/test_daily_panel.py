@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch, call
 import threading
 
 import app
-from daily import Daily, run
+from game_packs.sgbh.tasks.daily.daily import Daily, run
 
 
 class SelectionTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class SelectionTests(unittest.TestCase):
         self.d.fight.assert_called_once()
 
     def test_arena_changed_before_sparring(self):
-        from daily import Pause
+        from game_packs.sgbh.tasks.daily.daily import Pause
         # Only the first capture shows the lobby. It never stabilizes during retries.
         self.d.arena_page.side_effect = ["演武场"] + [None] * 7
         with self.assertRaises(Pause):
@@ -55,8 +55,8 @@ class SelectionTests(unittest.TestCase):
         self.d.scan.assert_not_called()
 
     def test_busy_marches_do_not_prevent_free_arena(self):
-        from daily import GatherUnavailable
-        from quest import reference
+        from game_packs.sgbh.tasks.daily.daily import GatherUnavailable
+        from game_packs.sgbh.tasks.report.quest import reference
         self.d.last = reference("daily/15")
         self.d.gather.side_effect = GatherUnavailable("队列已满")
         run(self.d, False, ["煤矿","演武场"])
@@ -77,7 +77,7 @@ class SelectionTests(unittest.TestCase):
             d.frame(60)
 
     def test_ocr_failure_prevents_daily_actions(self):
-        from daily import Pause
+        from game_packs.sgbh.tasks.daily.daily import Pause
         self.d.reader.check_available.side_effect = Pause("中文 OCR 语言包缺失")
         with self.assertRaisesRegex(Pause, "语言包"):
             run(self.d, False, ["煤矿"])
@@ -94,7 +94,7 @@ class SelectionTests(unittest.TestCase):
         ui.target.current(3)
         ui.phone = MagicMock()
         ui.connected_target = 3
-        with patch("plan_executor.Reader"), patch("plan_executor.Daily"), patch("plan_executor.execute_daily") as execute:
+        with patch("game_packs.sgbh.execution.plan_executor.Reader"), patch("game_packs.sgbh.execution.plan_executor.Daily"), patch("game_packs.sgbh.execution.plan_executor.execute_daily") as execute:
             ui.daily_step(ui.phone,False,("演武场",),handoff=False)
             self.assertEqual(execute.call_args.args[1:],(False,("演武场",)))
             self.assertFalse(execute.call_args.kwargs["dongzhuo"])

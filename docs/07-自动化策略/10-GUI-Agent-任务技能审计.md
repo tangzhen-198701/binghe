@@ -10,11 +10,11 @@
 
 | 入口 | 当前行为 | 接入建议 |
 |---|---|---|
-| [daily.py](../../packages/core/daily.py) 的 `Daily._capture`、`frame`、`tap` | `_capture` 校验停止、日期、画幅和异地登录。执行模式下 `frame` 还可能调用推广关闭和互助，`tap` 自动再取帧 | 从没有输入能力的帧源取得图像，沿用画幅、会话和停止检查。另记 `home_actions.MutualHelp.check` 触发的免费按钮或握手，防止把旁路动作的效果算给主任务 |
-| [rogue.py](../../packages/core/rogue.py) 的 `run_rogue` → [quest.py](../../packages/core/quest.py) 的 `read_task` | 正式路径中的内部函数 `report_frame` 可能关闭推广、处理互助、退出商城。扫描传 `navigate=False` 仍可展开或收起队列、切地图、点卷轴、切标签、滚动和关面板。另传 `claim_rewards=True` 还可领奖 | 明确区分零输入观察、允许导航的扫描、正式执行。零输入观察只调用 `report_title`、`task_strips`、`rows`、`parse_quest` 等识别函数，不调用整个扫描流程 |
-| [main_task.py](../../packages/core/main_task.py) 的 `MainTask.attempt`、`follow` | 置顶主线与一般任务行走不同逻辑。`follow` 会复核新帧上的标题、完整目标和同行按钮，随后直接分派任务。`attempt` 有独立的建造与武将路径 | 逐步提取只返回候选的行解析器。保留两条路径各自的校验，不把一次 `前往` 当成后续消耗许可。切页、重开或弹窗后使旧候选失效 |
+| [daily.py](../../packages/core/game_packs/sgbh/tasks/daily/daily.py) 的 `Daily._capture`、`frame`、`tap` | `_capture` 校验停止、日期、画幅和异地登录。执行模式下 `frame` 还可能调用推广关闭和互助，`tap` 自动再取帧 | 从没有输入能力的帧源取得图像，沿用画幅、会话和停止检查。另记 `home_actions.MutualHelp.check` 触发的免费按钮或握手，防止把旁路动作的效果算给主任务 |
+| [rogue.py](../../packages/core/game_packs/sgbh/tasks/world/rogue.py) 的 `run_rogue` → [quest.py](../../packages/core/game_packs/sgbh/tasks/report/quest.py) 的 `read_task` | 正式路径中的内部函数 `report_frame` 可能关闭推广、处理互助、退出商城。扫描传 `navigate=False` 仍可展开或收起队列、切地图、点卷轴、切标签、滚动和关面板。另传 `claim_rewards=True` 还可领奖 | 明确区分零输入观察、允许导航的扫描、正式执行。零输入观察只调用 `report_title`、`task_strips`、`rows`、`parse_quest` 等识别函数，不调用整个扫描流程 |
+| [main_task.py](../../packages/core/game_packs/sgbh/tasks/report/main_task.py) 的 `MainTask.attempt`、`follow` | 置顶主线与一般任务行走不同逻辑。`follow` 会复核新帧上的标题、完整目标和同行按钮，随后直接分派任务。`attempt` 有独立的建造与武将路径 | 逐步提取只返回候选的行解析器。保留两条路径各自的校验，不把一次 `前往` 当成后续消耗许可。切页、重开或弹窗后使旧候选失效 |
 
-现有 [report_goals.py](../../packages/core/report_goals.py) 的不可变 `Goal` 已包含任务类别、标题、进度、总数、等级、品质、资源、兵营和星阶。`quest.Quest` 另保留普通流寇目标、比较词及来源。建议在外围附上会话、来源页签、轮次、行框、帧号、识别依据和规则版本。保留 `parse_goal`、`gather_goal`、`parse_quest` 的严格条件。短文本 `scan_label` 仅用于展示，识别不全时记录原因。
+现有 [report_goals.py](../../packages/core/game_packs/sgbh/tasks/report/report_goals.py) 的不可变 `Goal` 已包含任务类别、标题、进度、总数、等级、品质、资源、兵营和星阶。`quest.Quest` 另保留普通流寇目标、比较词及来源。建议在外围附上会话、来源页签、轮次、行框、帧号、识别依据和规则版本。保留 `parse_goal`、`gather_goal`、`parse_quest` 的严格条件。短文本 `scan_label` 仅用于展示，识别不全时记录原因。
 
 在 `quest.py:473`，`rows(reader, image, other)` 是生成器。适配时先在已核实的标签页传入空列表 `other` 并完整消费迭代器。生成项是流寇目标和按钮高度，其他目标写入 `other`，每项携带 `(goal, box, button_y, scale)`。丢掉其中一路会漏任务，拿到按钮高度也还需要重新核对按钮身份。
 
@@ -78,13 +78,13 @@
 
 1. **同盟科技的顺序。** [同盟日常](../06-同盟与活动/01-同盟与限时活动.md)有“点赞标记不影响顺序”的描述。`alliance_daily.technology` 会先核实推荐节点再查其余高亮节点。`cultivation.load_preferences` 读取旧字段 `prefer_recommended_donations` 后丢弃。见 `test_alliance_daily.py::test_recommended_node_precedes_other_highlighted_nodes`。迁移时先保留当前行为，把口径冲突单列核对。
 2. **战力边界。** [截图策略](../02-界面识别/03-截图判读与助手策略.md)中有“落后 200,000 跳过”的旧说法。现行 `main_task.allowed` 采用 `enemy - own <= limit`，与演武场要求的 `own - rival >= min_lead` 方向不同。见 `test_gameplay.py::test_separate_combat_thresholds`。不能共用一个“战力够”布尔值。
-3. **碎片授权。** [cultivation.json](../../config/cultivation.json) 里的 `allow_universal_shards=false` 作用于 `Preferences.shards_needed`。账号路径 `hero_walk.star_once` 另查账号名单的 `exchange`、`guided_star_exchange`、人物资格、品质和预留。`apps/desktop/hero_panel.py` 的 `hero_exchange_default` 影响初始选择。Agent 必须固化本轮生效的完整许可，缺任何证据时不建议消耗。
+3. **碎片授权。** [cultivation.json](../../config/cultivation.json) 里的 `allow_universal_shards=false` 作用于 `Preferences.shards_needed`。账号路径 `hero_walk.star_once` 另查账号名单的 `exchange`、`guided_star_exchange`、人物资格、品质和预留。`apps/desktop/sgbh_ui/hero_panel.py` 的 `hero_exchange_default` 影响初始选择。Agent 必须固化本轮生效的完整许可，缺任何证据时不建议消耗。
 4. **费用没有显示数字。** `beacon_rally.formation` 能返回费用 `None`。`dispatch` 在预留为正时会阻止这一路径，预留为零时有可能继续。见 `test_beacon_rally.py::test_dispatch_shortage_and_budget_guards`。新 Agent 的未知费用统一暂停，不能自动标注为免费。
 5. **流程返回与业务结果。** 默认 `bandit_confirm_progress=false` 时，`quest.hunt` 在发送返回后调用 `runner.DesktopRules.confirm_dispatch`，也会在下次检查时清理历史待核实项。该方法删除对应记录，不能证明击败或任务加一。`beacon.run_beacon` 的 `closed` 可表示按钮置灰，不能证明扣费。`Daily.count` 会汇总当天同类记录的 `qty`，其中可能是提交前次数。训练标签必须逐业务解释。
 
 ## 四、先用一个可复现的例子测清边界
 
-推荐把 [resident_work.py](../../packages/core/resident_work.py) 作为**离线验证器样例**。已有 `Panel`、`Workplace`、`panel(image)` 和 `filled(before, after, index)`，可以用合成面板覆盖识别、状态、验证、拒绝和人工示教。不要在真实环境直接调用整段 `run_resident_work`，它会连续补位并关闭窗口。
+推荐把 [resident_work.py](../../packages/core/game_packs/sgbh/tasks/city/resident_work.py) 作为**离线验证器样例**。已有 `Panel`、`Workplace`、`panel(image)` 和 `filled(before, after, index)`，可以用合成面板覆盖识别、状态、验证、拒绝和人工示教。不要在真实环境直接调用整段 `run_resident_work`，它会连续补位并关闭窗口。
 
 | 离线输入 | 期望结果 |
 |---|---|

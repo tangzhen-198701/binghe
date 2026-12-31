@@ -1,0 +1,15 @@
+{
+  "game_id": "wjdr",
+  "account_id": "a",
+  "profile_id": "role1",
+  "goal": "review_event_inventory",
+  "ruleset_version": "wjdr-fixture-1",
+  "stage": "demo",
+  "now": "2026-12-20T20:00:00+08:00",
+  "event_ends_at": "2026-12-20T22:00:00+08:00",
+  "items": [
+    {"item_id": "rose", "name": "秘宝玫瑰", "qty": 40},
+    {"item_id": "trade_ticket", "name": "贸易券", "qty": 120},
+    {"item_id": "unknown_ticket", "name": "未知活动券", "qty": 3}
+  ]
+}

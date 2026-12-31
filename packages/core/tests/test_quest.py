@@ -1,18 +1,18 @@
 import unittest
 from itertools import repeat
 from dataclasses import replace
-from gameplay import load_rules, rule_session
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session
 from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
 import numpy as np
-import town_queue  # Bind the real quest.search_panel before HuntWaitTests patches it.
-from quest import Quest, ReportTurn, ReportRetry, parse_quest, stamina, search_level, queue_count, wait_for_teams, wait_profile, hunt
+from game_packs.sgbh.navigation import town_queue  # Bind the real quest.search_panel before HuntWaitTests patches it.
+from game_packs.sgbh.tasks.report.quest import Quest, ReportTurn, ReportRetry, parse_quest, stamina, search_level, queue_count, wait_for_teams, wait_profile, hunt
 
 
 class QuestTest(unittest.TestCase):
     def test_report_title_on_small_capture_and_verified_close(self):
-        from quest import reference, report_title, report_close
+        from game_packs.sgbh.tasks.report.quest import reference, report_title, report_close
         class Frame(np.ndarray):
             pass
         im = np.zeros((846,476,3),np.uint8).view(Frame)
@@ -33,7 +33,7 @@ class QuestTest(unittest.TestCase):
         self.assertIsNone(report_close(reader,im))
 
     def test_report_reopens_when_first_tap_only_dismisses_guide(self):
-        from quest import read_task, reference
+        from game_packs.sgbh.tasks.report.quest import read_task, reference
         stop, reader = Mock(), Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         for origin in ("raid34", "raid35"):
@@ -54,18 +54,18 @@ class QuestTest(unittest.TestCase):
                             return "击败5次20级以上的流寇0/5"
                     return ""
                 reader.read.side_effect = read
-                from quest import task_control
+                from game_packs.sgbh.tasks.report.quest import task_control
                 def control(im, key):
                     if im is panel:
                         return {"main":(120,743), "close":(449,90)}[key]
                     return task_control(im, key)
-                with patch("quest.task_control", side_effect=control):
+                with patch("game_packs.sgbh.tasks.report.quest.task_control", side_effect=control):
                     result = read_task(Mock(),reader,lambda:image,tap,stop,Mock(),navigate=False)
                 self.assertEqual(actions, [(32,691),(32,691),(120,743),(449,90)])
                 self.assertIn(Quest(20,0,5,"主线任务"),result)
 
     def test_report_never_retries_on_overlay_or_changed_map_or_a_third_time(self):
-        from quest import read_task, reference
+        from game_packs.sgbh.tasks.report.quest import read_task, reference
         stop, reader = Mock(), Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         reader.read.side_effect = lambda im,box,*args: "杂字" if box[0]==137 else ""
@@ -79,7 +79,7 @@ class QuestTest(unittest.TestCase):
             self.assertEqual(tap.call_count,total)
 
     def test_dismiss_search_avoids_the_target_and_rejects_obstructed_ground(self):
-        from quest import dismiss_search, reference
+        from game_packs.sgbh.tasks.report.quest import dismiss_search, reference
         image = reference("raid9").copy()
         tap = Mock()
         dismiss_search(image, tap)
@@ -91,7 +91,7 @@ class QuestTest(unittest.TestCase):
         tap.assert_called_once()
 
     def test_search_can_close_on_clear_night_snow_but_not_trees(self):
-        from quest import dismiss_search, reference
+        from game_packs.sgbh.tasks.report.quest import dismiss_search, reference
         image = reference("raid9").copy()
         tap = Mock()
         image[413:432,88:107] = (194,130,108)
@@ -103,15 +103,15 @@ class QuestTest(unittest.TestCase):
         tap.assert_called_once()
 
     def test_yellow_boundary_needs_bandit_and_clear_right_snow(self):
-        from quest import dismiss_search, reference
+        from game_packs.sgbh.tasks.report.quest import dismiss_search, reference
         im = reference("raid9").copy()
         im[410:435,86:109] = (15,211,237)
         im[419:448,365:394] = (254,222,212)
         tap = Mock()
         dismiss_search(im,tap)
         tap.assert_called_once_with(379,433,1.5)
-        with patch("quest.search_panel",return_value=False), patch("quest.town_button",return_value=True):
-            from quest import tap_clear_snow
+        with patch("game_packs.sgbh.tasks.report.quest.search_panel",return_value=False), patch("game_packs.sgbh.tasks.report.quest.town_button",return_value=True):
+            from game_packs.sgbh.tasks.report.quest import tap_clear_snow
             tap_clear_snow(im,tap,97,422)
             self.assertEqual(tap.call_count,2)
         tap.reset_mock()
@@ -121,13 +121,13 @@ class QuestTest(unittest.TestCase):
         tap.assert_not_called()
 
     def test_drawer_intercepted_by_search_requires_clear_opposite_snow(self):
-        from quest import dismiss_search, reference
+        from game_packs.sgbh.tasks.report.quest import dismiss_search, reference
         im = reference("raid9").copy()
         im[76:158,92:175] = 0
         im[410:435,86:109] = 0
         im[419:448,365:394] = (195,134,112)
         tap = Mock()
-        with patch("town_queue.drawer_handle",return_value=(18,381)), patch("quest.search_icon",return_value=(41,403)):
+        with patch("game_packs.sgbh.navigation.town_queue.drawer_handle",return_value=(18,381)), patch("game_packs.sgbh.tasks.report.quest.search_icon",return_value=(41,403)):
             dismiss_search(im,tap)
             im[419:448,365:394] = (205,146,126)
             dismiss_search(im,tap)
@@ -137,7 +137,7 @@ class QuestTest(unittest.TestCase):
         self.assertEqual([c.args for c in tap.call_args_list],[(379,433,1.5)]*2)
 
     def test_hd_victory_label_rejects_shadow_and_changed_text(self):
-        from quest import bandit_victory_hd, game_sample
+        from game_packs.sgbh.tasks.report.quest import bandit_victory_hd, game_sample
         im = np.zeros((846,476,3),np.uint8)
         im[748:768,352:420] = game_sample("bandit_victory_hd")
         self.assertTrue(bandit_victory_hd(im))
@@ -146,7 +146,7 @@ class QuestTest(unittest.TestCase):
         self.assertFalse(bandit_victory_hd(im))
 
     def test_dispatch_cost_needs_exact_label_and_price(self):
-        from quest import dispatch_cost_confirmed
+        from game_packs.sgbh.tasks.report.quest import dispatch_cost_confirmed
         reader = Mock()
         for label, accepted in (("出征、10", True), ("出征10", True), ("出征、15", False),
                                 ("出征、1", False), ("10", False), ("出征", False), ("", False)):
@@ -154,7 +154,7 @@ class QuestTest(unittest.TestCase):
             self.assertEqual(dispatch_cost_confirmed(reader, None), accepted, label)
 
     def test_queue_offer_needs_both_labels_and_the_close_icon(self):
-        from quest import queue_offer_close, reference
+        from game_packs.sgbh.tasks.report.quest import queue_offer_close, reference
         image = np.zeros((846,476,3), np.uint8)
         reader = Mock()
         self.assertIsNone(queue_offer_close(reader, image))
@@ -167,7 +167,7 @@ class QuestTest(unittest.TestCase):
         self.assertEqual(queue_offer_close(reader, image), (426+w//2, 241+h//2))
 
     def test_lower_queue_offer_follows_close_icon(self):
-        from quest import queue_offer_close, reference
+        from game_packs.sgbh.tasks.report.quest import queue_offer_close, reference
         image = np.zeros((846,476,3), np.uint8)
         icon = reference("tab_close")
         h, w = icon.shape[:2]
@@ -181,7 +181,7 @@ class QuestTest(unittest.TestCase):
 
     def test_scroll_detection_ignores_resampling_but_not_row_changes(self):
         import cv2
-        from quest import task_list_view
+        from game_packs.sgbh.tasks.report.quest import task_list_view
         image = np.full((846,476,3),232,np.uint8)
         for y in (320,428,536,644):
             image[y:y+30,20:330] = (200,206,225)
@@ -194,7 +194,7 @@ class QuestTest(unittest.TestCase):
         self.assertGreater(cv2.absdiff(task_list_view(image),task_list_view(shifted)).mean(),2)
 
     def test_hd_go_matches_only_the_requested_quest_row(self):
-        from quest import reference, task_control
+        from game_packs.sgbh.tasks.report.quest import reference, task_control
         image = np.zeros((846,476,3),np.uint8)
         template = reference("main_go")
         h,w = template.shape[:2]
@@ -205,7 +205,7 @@ class QuestTest(unittest.TestCase):
 
     def test_resampled_go_requires_an_active_blue_button(self):
         import cv2
-        from quest import task_control, reference
+        from game_packs.sgbh.tasks.report.quest import task_control, reference
         image = np.zeros((846,476,3),np.uint8)
         image[402:437,352:448] = cv2.GaussianBlur(reference("main_go"),(7,7),0)
         x,y = task_control(image,"go",419)
@@ -215,7 +215,7 @@ class QuestTest(unittest.TestCase):
             task_control(image//2,"go",419)
 
     def test_reward_button_requires_green_and_exact_claim_label(self):
-        from quest import reward_buttons
+        from game_packs.sgbh.tasks.report.quest import reward_buttons
         image = np.full((846,476,3),220,np.uint8)
         image[312:351,348:451] = (15,174,65)
         image[420:459,348:451] = (210,153,37)  # 前往
@@ -229,10 +229,10 @@ class QuestTest(unittest.TestCase):
 
     def test_visible_rewards_precede_tab_switch_and_main_action(self):
         from dataclasses import replace
-        from gameplay import load_rules, rule_session
-        from quest import read_task
+        from game_packs.sgbh.policies.gameplay import load_rules, rule_session
+        from game_packs.sgbh.tasks.report.quest import read_task
         controls = {"tasks":(32,690), "main":(120,743), "daily":(365,743), "close":(449,90)}
-        self.enterContext(patch("quest.task_control",side_effect=lambda im,name:controls[name]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.task_control",side_effect=lambda im,name:controls[name]))
         daily = np.full((846,476,3),220,np.uint8)
         daily[312:351,348:451] = (15,174,65)
         initial = np.full_like(daily,220)
@@ -273,9 +273,9 @@ class QuestTest(unittest.TestCase):
             self.assertEqual(actions,expected)
 
     def test_claim_refreshes_list_and_retains_completed_progress(self):
-        from quest import read_task, reference, select_task
+        from game_packs.sgbh.tasks.report.quest import read_task, reference, select_task
         controls = {"tasks":(32,690),"daily":(365,743),"main":(120,743),"close":(449,90)}
-        self.enterContext(patch("quest.task_control",side_effect=lambda im,name:controls[name]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.task_control",side_effect=lambda im,name:controls[name]))
         for execute,claims in ((False,False),(True,False),(False,True)):
             stop, reader, tap, phone = Mock(), Mock(), Mock(), Mock()
             stop.wait.return_value = stop.is_set.return_value = False
@@ -343,10 +343,10 @@ class QuestTest(unittest.TestCase):
                              Quest(18,10,10,"支线任务") if execute or claims else previous._replace(done=40))
 
     def test_gold_main_quest_go_or_close(self):
-        from quest import read_task
+        from game_packs.sgbh.tasks.report.quest import read_task
         controls = {"tasks": (32,690), "main": (120,743), "daily": (365,743),
                     "close": (449,90), "go": (401,216)}
-        self.enterContext(patch("quest.task_control", side_effect=lambda im,name,*args: controls[name]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.task_control", side_effect=lambda im,name,*args: controls[name]))
         image = np.full((846,476,3), 220, np.uint8)
         for done, allowed in ((1, True), (5, True), (1, False)):
             reader, tap, stop = Mock(), Mock(), Mock()
@@ -402,7 +402,7 @@ class QuestTest(unittest.TestCase):
             self.assertEqual(tap.call_count, int(tight == "点击继续"))
 
     def test_avatar_retries_only_once_on_a_stable_map(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         world, profile = reference("raid34"), reference("raid23")
         reader, tap, stop = Mock(), Mock(), Mock()
         reader.read.return_value = ""
@@ -450,13 +450,13 @@ class QuestTest(unittest.TestCase):
 
 class TeamWaitTests(unittest.TestCase):
     def test_handoff_reads_new_world_hud_twice_after_empty_city_drawer(self):
-        from quest import verified_teams
+        from game_packs.sgbh.tasks.report.quest import verified_teams
         city, world = object(), object()
         self.hit.side_effect = lambda im,*args: im is world
         self.frame.return_value = world
         recover = Mock(return_value=(world, ""))
-        with patch("quest.exit_city",return_value=True), patch("town_queue.is_drawer_open",return_value=False), \
-                patch("quest.queue_count",side_effect=["1/3","1/3"]) as read:
+        with patch("game_packs.sgbh.tasks.report.quest.exit_city",return_value=True), patch("game_packs.sgbh.navigation.town_queue.is_drawer_open",return_value=False), \
+                patch("game_packs.sgbh.tasks.report.quest.queue_count",side_effect=["1/3","1/3"]) as read:
             result = verified_teams(self.reader,self.frame,self.hit,self.stop,self.log,
                                     image=city,free_slot=True,recover=recover,defer_busy=True)
         self.assertEqual(result,(world,False,1))
@@ -465,7 +465,7 @@ class TeamWaitTests(unittest.TestCase):
 
     def test_handoff_limits_total_queue_reads_even_when_counts_keep_changing(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         for alternating in (["0/3", "1/3"], ["0/3", ""], ["3/3", "1/3"]):
             with self.subTest(alternating=alternating):
                 self.frame.reset_mock()
@@ -476,15 +476,15 @@ class TeamWaitTests(unittest.TestCase):
 
     def test_handoff_can_verify_on_last_read_and_does_not_limit_standalone_wait(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         with rule_session(replace(current_rules(), handoff_queue_reads=4)):
             self.wait(["1/3", "0/3", "1/3", "1/3"], free_slot=True, defer_busy=True)
             self.wait(["1/3", "0/3", "1/3", "0/3", "0/3"], free_slot=True)
         self.assertEqual(self.frame.call_count, 9)
 
     def test_daily_handoff_does_not_hold_later_groups_until_all_marches_return(self):
-        from quest import verified_teams, ReportRetry
-        with patch("quest.queue_count",return_value="3/3"):
+        from game_packs.sgbh.tasks.report.quest import verified_teams, ReportRetry
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count",return_value="3/3"):
             with self.assertRaisesRegex(ReportRetry,"先执行后续任务"):
                 verified_teams(self.reader,self.frame,self.hit,self.stop,self.log,
                                free_slot=True,defer_busy=True)
@@ -496,7 +496,7 @@ class TeamWaitTests(unittest.TestCase):
         self.hit.return_value = True
 
     def wait(self, counts, **kwargs):
-        with patch("quest.queue_count", side_effect=counts):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=counts):
             return wait_for_teams(self.reader, self.frame, self.hit, self.stop, self.log, **kwargs)
 
     def test_free_slot_needs_two_matching_counts(self):
@@ -532,18 +532,18 @@ class TeamWaitTests(unittest.TestCase):
             clock[0] += seconds
             return False
         self.stop.wait.side_effect = advance
-        with patch("quest.time.monotonic", side_effect=lambda: clock[0]):
+        with patch("game_packs.sgbh.tasks.report.quest.time.monotonic", side_effect=lambda: clock[0]):
             _, waited = self.wait(["1/3"] * 50 + ["0/3", "0/3"])
         self.assertTrue(waited)
         self.assertGreater(clock[0], 180)
 
     def test_default_session_allows_a_march_past_one_hour(self):
-        with patch("quest.time.monotonic", side_effect=[0, 0, 0, 3601, 3602]):
+        with patch("game_packs.sgbh.tasks.report.quest.time.monotonic", side_effect=[0, 0, 0, 3601, 3602]):
             _, waited = self.wait(["3/3", "2/3", "2/3"], free_slot=True)
         self.assertTrue(waited)
 
     def test_unreadable_even_after_returning_to_town_keeps_waiting(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         self.frame.return_value = reference("raid6")
         recover = Mock(return_value=(self.frame.return_value, ""))
         _, waited = self.wait([""] * 10 + ["1/3", "1/3"], free_slot=True, recover=recover)
@@ -562,7 +562,7 @@ class TeamWaitTests(unittest.TestCase):
 
     def test_page_change_does_not_run_ocr_or_resume(self):
         self.hit.return_value = False
-        with patch("quest.queue_count") as read, self.assertRaisesRegex(RuntimeError, "城外地图"):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count") as read, self.assertRaisesRegex(RuntimeError, "城外地图"):
             wait_for_teams(self.reader, self.frame, self.hit, self.stop, self.log)
         read.assert_not_called()
 
@@ -587,7 +587,7 @@ class TeamWaitTests(unittest.TestCase):
         self.frame.assert_not_called()
 
     def test_session_timeout_stops_without_reading(self):
-        with patch("quest.time.monotonic", side_effect=[0, 86400]):
+        with patch("game_packs.sgbh.tasks.report.quest.time.monotonic", side_effect=[0, 86400]):
             with self.assertRaisesRegex(RuntimeError, "本次运行时限"):
                 self.wait([])
         self.frame.assert_not_called()
@@ -605,9 +605,9 @@ class HuntWaitTests(unittest.TestCase):
         goal = Quest(17,17,40,"支线任务")
         turn = ReportTurn(pending=goal)
         self.task.update(raid3=True, continuous=True, report_turn=turn)
-        self.enterContext(patch("bandit_formation.recommended",return_value=123))
-        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
-        with rule_session(replace(load_rules(), bandit_confirm_progress=False)), patch("construction.run_idle"):
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.reinforce",return_value=self.frame.return_value))
+        with rule_session(replace(load_rules(), bandit_confirm_progress=False)), patch("game_packs.sgbh.tasks.city.construction.run_idle"):
             self.run_hunt(["0/3"]*2,[goal])
         self.assertIsNone(turn.pending)
         self.rules.reserve.assert_called_once()
@@ -615,7 +615,7 @@ class HuntWaitTests(unittest.TestCase):
         self.assertEqual(self.events.count(("tap",236,815)),1)
 
     def test_unfinished_scan_yields_only_in_plan_and_keeps_pending_march(self):
-        from quest import read_task
+        from game_packs.sgbh.tasks.report.quest import read_task
         self.phone.mode = "background"
         pending = Quest(18, 17, 40, "支线任务")
         turn = ReportTurn(pending=pending)
@@ -623,11 +623,11 @@ class HuntWaitTests(unittest.TestCase):
         self.reader.read.side_effect = None
         self.reader.read.return_value = "日常任务"
         self.frame.return_value.fill(220)
-        self.enterContext(patch("quest.task_control", return_value=(32,690)))
-        self.enterContext(patch("quest._report_home", side_effect=lambda image,*args: image))
-        self.enterContext(patch("quest.rows", return_value=[]))
-        self.enterContext(patch("quest.reward_buttons", return_value=[]))
-        self.enterContext(patch("quest.task_list_view", side_effect=[
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.task_control", return_value=(32,690)))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest._report_home", side_effect=lambda image,*args: image))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.rows", return_value=[]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.reward_buttons", return_value=[]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.task_list_view", side_effect=[
             np.full((8,8),i*5,np.uint8) for i in range(16)] * 2))
         hunt(self.task, self.phone, self.rules, self.stop, self.log,
              self.frame, self.hit, self.tap, self.require, self.reader)
@@ -645,7 +645,7 @@ class HuntWaitTests(unittest.TestCase):
         self.phone.mode = "background"
         turn = ReportTurn(pending=Quest(18,17,40,"支线任务"))
         self.task.update(raid3=True, continuous=True, report_turn=turn)
-        with patch("quest.read_task", side_effect=RuntimeError("费用不符")):
+        with patch("game_packs.sgbh.tasks.report.quest.read_task", side_effect=RuntimeError("费用不符")):
             with self.assertRaisesRegex(RuntimeError, "费用不符"):
                 hunt(self.task, self.phone, self.rules, self.stop, self.log,
                      self.frame, self.hit, self.tap, self.require, self.reader)
@@ -653,7 +653,7 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_not_called()
 
     def test_side_resume_keeps_final_daily_scan(self):
-        from quest import read_task
+        from game_packs.sgbh.tasks.report.quest import read_task
         main = Mock(attempted=True,arena_check=None)
         stop,reader = Mock(),Mock()
         stop.is_set.return_value = stop.wait.return_value = False
@@ -666,7 +666,7 @@ class HuntWaitTests(unittest.TestCase):
             if x==365:
                 current[0] = daily
         reader.read.side_effect = lambda im,box,*a: ("日常任务" if im is daily else "主线任务") if box[0]==172 else ""
-        with patch("quest.task_control",side_effect=lambda im,k:{"tasks":(32,690),"daily":(365,743),"close":(449,90)}[k]):
+        with patch("game_packs.sgbh.tasks.report.quest.task_control",side_effect=lambda im,k:{"tasks":(32,690),"daily":(365,743),"close":(449,90)}[k]):
             read_task(Mock(),reader,lambda:current[0],tap,stop,Mock(),main=main,_resume_main=True)
         self.assertEqual(actions,[32,365,449])
         main.attempt.assert_not_called()
@@ -675,8 +675,8 @@ class HuntWaitTests(unittest.TestCase):
         self.phone.mode="background"
         turn = ReportTurn()
         self.task.update(raid3=True,continuous=True,report_turn=turn)
-        with patch("construction.run_idle"), patch("quest.queue_count",return_value="3/3"), \
-                patch("quest.read_task",return_value=[Quest(17,0,1)]) as read:
+        with patch("game_packs.sgbh.tasks.city.construction.run_idle"), patch("game_packs.sgbh.tasks.report.quest.queue_count",return_value="3/3"), \
+                patch("game_packs.sgbh.tasks.report.quest.read_task",return_value=[Quest(17,0,1)]) as read:
             hunt(self.task,self.phone,self.rules,self.stop,self.log,self.frame,self.hit,
                  self.tap,self.require,self.reader)
         read.assert_called_once()
@@ -692,9 +692,9 @@ class HuntWaitTests(unittest.TestCase):
         turn = ReportTurn()
         self.task.update(raid3=True, continuous=True, report_turn=turn)
         goal = Quest(17,17,40,"支线任务")
-        self.enterContext(patch("bandit_formation.recommended",return_value=123))
-        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
-        with patch("construction.run_idle") as idle:
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.reinforce",return_value=self.frame.return_value))
+        with patch("game_packs.sgbh.tasks.city.construction.run_idle") as idle:
             self.run_hunt(["0/3"]*2,[goal])
             self.assertEqual(turn.pending, goal)
             self.assertNotIn(unittest.mock.call(55), self.stop.wait.call_args_list)
@@ -722,7 +722,7 @@ class HuntWaitTests(unittest.TestCase):
             self.assertTrue(kwargs["claim_rewards"])
             kwargs["on_completed"](goal._replace(done=40))
             raise ReportRetry("奖励后画面变化")
-        with patch("quest.read_task", side_effect=claim):
+        with patch("game_packs.sgbh.tasks.report.quest.read_task", side_effect=claim):
             hunt(self.task,self.phone,self.rules,self.stop,self.log,self.frame,self.hit,
                  self.tap,self.require,self.reader)
         self.assertEqual(turn.pending, goal)
@@ -734,12 +734,12 @@ class HuntWaitTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(rule_session(replace(load_rules(), bandit_confirm_progress=True)))
-        self.enterContext(patch("quest.control", side_effect=lambda im, name: {
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.control", side_effect=lambda im, name: {
             "加级": (404,564), "减级": (71,564), "搜索": (237,641),
             "出征": (236,815), "平均分配": (86,638)}.get(name, (100,400))))
-        self.enterContext(patch("quest.search_icon", return_value=(45, 490)))
-        self.enterContext(patch("quest.search_panel", side_effect=iter([False,True]*20)))
-        self.enterContext(patch("quest.active_plus", return_value=(412, 401)))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.search_icon", return_value=(45, 490)))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.search_panel", side_effect=iter([False,True]*20)))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.active_plus", return_value=(412, 401)))
         self.task = dict(name="流寇", limit=20)
         self.phone, self.rules, self.stop, self.log = [Mock() for _ in range(4)]
         self.stop.is_set.return_value = self.stop.wait.return_value = False
@@ -782,9 +782,9 @@ class HuntWaitTests(unittest.TestCase):
             value = next(quests_iter)
             return value if isinstance(value,list) else [value]
         counts_iter, quests_iter = iter(counts), iter(quests)
-        with patch("quest.queue_count", side_effect=read_queue), patch(
-                "quest.read_task", side_effect=read_task), patch(
-                "quest.stamina", return_value=200), patch("quest.search_level", return_value=17, side_effect=panel if panel is not None else levels):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=read_queue), patch(
+                "game_packs.sgbh.tasks.report.quest.read_task", side_effect=read_task), patch(
+                "game_packs.sgbh.tasks.report.quest.stamina", return_value=200), patch("game_packs.sgbh.tasks.report.quest.search_level", return_value=17, side_effect=panel if panel is not None else levels):
             hunt(self.task, self.phone, self.rules, self.stop, self.log,
                  self.frame, self.hit, self.tap, self.require, self.reader,
                  locate=locate)
@@ -801,7 +801,7 @@ class HuntWaitTests(unittest.TestCase):
         PageCrashed = self.crash_type()
         self.phone.mode = "background"
         quest = Quest(17,19,40)
-        with patch("quest.open_search",side_effect=PageCrashed("Target crashed")):
+        with patch("game_packs.sgbh.tasks.report.quest.open_search",side_effect=PageCrashed("Target crashed")):
             self.run_hunt(["0/3"]*10,[quest,quest._replace(done=40)])
         self.phone.request.assert_called_once_with("recover")
         self.assertEqual(self.events.count(("task",)),2)
@@ -820,11 +820,11 @@ class HuntWaitTests(unittest.TestCase):
         self.assertEqual(self.stop.wait.call_args_list.count(unittest.mock.call(30)), 2)
 
     def test_missing_report_retries_without_clicking_through_an_unknown_screen(self):
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         self.task.update(continuous=True)
         self.phone.mode = "background"
-        with patch("quest.queue_count", return_value="0/3"), patch(
-                "quest.read_task", side_effect=[ReportRetry("未识别卷轴"),[Quest(17,1,1)]]) as read:
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", return_value="0/3"), patch(
+                "game_packs.sgbh.tasks.report.quest.read_task", side_effect=[ReportRetry("未识别卷轴"),[Quest(17,1,1)]]) as read:
             hunt(self.task, self.phone, self.rules, self.stop, self.log,
                  self.frame, self.hit, self.tap, self.require, self.reader)
         self.assertEqual(read.call_count, 2)
@@ -932,15 +932,15 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_wait_all_policy_ignores_partial_march_changes_after_formation(self):
         from dataclasses import replace
-        from gameplay import load_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import load_rules, rule_session
         with rule_session(replace(load_rules(), bandit_wait_all=True)):
             self.replay_formation_wait("0/3", ["2/3", "1/3", "1/3", "2/3", "2/3", "0/3", "0/3"])
 
     def test_search_returns_to_world_with_full_queue_and_no_target_button(self):
         self.task["use_free_slot"] = True
         self.hit.side_effect = lambda image, n, *args: n not in (9, 35)
-        self.enterContext(patch("quest.town_button", return_value=True))
-        self.enterContext(patch("quest.search_panel", side_effect=[False, True, False]))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.town_button", return_value=True))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.search_panel", side_effect=[False, True, False]))
         self.run_hunt(["2/3"]*4 + ["3/3", "3/3", "2/3", "2/3"], [Quest(17,0,1), Quest(17,1,1)])
         self.assertEqual(self.events[-2:], [("queue","2/3"), ("task",)])
         self.rules.reserve.assert_not_called()
@@ -948,7 +948,7 @@ class HuntWaitTests(unittest.TestCase):
     def test_rally_takes_last_slot_while_searching(self):
         self.task["use_free_slot"] = True
         self.hit.side_effect = lambda image, n, *args: n not in (10, 35)
-        self.enterContext(patch("quest.queue_offer_close", return_value=(440,255)))
+        self.enterContext(patch("game_packs.sgbh.tasks.report.quest.queue_offer_close", return_value=(440,255)))
         self.run_hunt(["2/3"]*4 + ["3/3", "2/3", "2/3"], [Quest(17,0,1), Quest(17,1,1)])
         self.assertEqual(self.events.count(("tap",440,255)), 1)
         self.assertEqual(self.events[-2:], [("queue","2/3"), ("task",)])
@@ -956,7 +956,7 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_changed_queue_offer_stops_without_clicking(self):
         self.hit.side_effect = lambda image, n, *args: n not in (10, 35)
-        with patch("quest.queue_offer_close", side_effect=[(440,255), None]):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_offer_close", side_effect=[(440,255), None]):
             with self.assertRaisesRegex(RuntimeError, "队列弹窗已变化"):
                 self.run_hunt(["0/3"]*4, [Quest(17,0,1)])
         self.assertNotIn(("tap",440,255), self.events)
@@ -973,13 +973,13 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_not_called()
 
     def test_shortage_toast_ends_turn_before_adjustment_or_dispatch(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         self.task.update(raid3=True, continuous=True, use_free_slot=True)
         self.phone.mode = "background"
         self.reader.read.side_effect = lambda im, box, *a: (
             "当前兵员 不足" if box == (0,100,476,660) else self.read_label(im,box,*a))
-        with patch("bandit_formation.recommended",return_value=2150000), \
-             patch("bandit_formation.reinforce") as adjust:
+        with patch("game_packs.sgbh.tasks.world.bandit_formation.recommended",return_value=2150000), \
+             patch("game_packs.sgbh.tasks.world.bandit_formation.reinforce") as adjust:
             self.run_hunt(["0/3"]*4, [Quest(17,19,40)])
         adjust.assert_not_called()
         self.rules.reserve.assert_not_called()
@@ -993,9 +993,9 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_crash_on_dispatch_requires_progress_even_after_main_check(self):
         self.task["raid3"] = True
-        self.enterContext(patch("bandit_formation.recommended",return_value=123))
-        self.enterContext(patch("bandit_formation.reinforce",return_value=self.frame.return_value))
-        with patch("main_task.MainTask") as main:
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.recommended",return_value=123))
+        self.enterContext(patch("game_packs.sgbh.tasks.world.bandit_formation.reinforce",return_value=self.frame.return_value))
+        with patch("game_packs.sgbh.tasks.report.main_task.MainTask") as main:
             main.return_value.attempted = True
             self.assert_uncertain_dispatch_stops([])
 
@@ -1030,7 +1030,7 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_covered_cost_does_not_trigger_reinforcements(self):
         self.hit.side_effect = lambda im, n, x, *args: (n,x) != (31,195)
-        with patch("frame_diagnostics.failure") as failure, self.assertRaisesRegex(RuntimeError, "未确认出征消耗"):
+        with patch("infrastructure.frame_diagnostics.failure") as failure, self.assertRaisesRegex(RuntimeError, "未确认出征消耗"):
             self.run_hunt(["0/3"]*4, [Quest(17, 0, 1)])
         failure.assert_called_once()
         self.assertIs(failure.call_args.args[2], self.frame.return_value)
@@ -1041,7 +1041,7 @@ class HuntWaitTests(unittest.TestCase):
 
     def test_policy_can_wait_for_all_marches_and_select_minimum_level(self):
         from dataclasses import replace
-        from gameplay import load_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import load_rules, rule_session
         self.task["use_free_slot"] = True
         policy = replace(load_rules(), bandit_wait_all=True)
         with rule_session(policy):
@@ -1062,7 +1062,7 @@ class HuntWaitTests(unittest.TestCase):
         self.frame.return_value[260:270,160:300] = (0,0,255)
         self.reader.read.side_effect = None
         self.reader.read.return_value = "需要先讨伐20级的流寇"
-        with patch("quest.full_queue_on_map", return_value=False), self.assertRaisesRegex(
+        with patch("game_packs.sgbh.tasks.report.quest.full_queue_on_map", return_value=False), self.assertRaisesRegex(
                 RuntimeError, "21级流寇未解锁，需.*20级"):
             self.run_hunt(["0/3"]*4,[Quest(21,0,5)], levels=[21])
         self.assertEqual(self.events[-1], ("tap",237,641))
@@ -1092,7 +1092,7 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_called_once()
 
     def test_switch_only_after_confirming_target(self):
-        from quest import select_task
+        from game_packs.sgbh.tasks.report.quest import select_task
         high = Quest(19, 4, 5, "主线任务")
         low = Quest(17, 13, 40, "支线任务")
         self.assertEqual(select_task([low, high._replace(done=5)], high, True), low)
@@ -1126,7 +1126,7 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_not_called()
 
     def test_reveal_hidden_bandit_tab_then_verify_title_before_searching(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         shifted = reference("raid7").copy()
         shifted[697:795] = np.roll(shifted[697:795], -90, axis=1)
         shifted[697:795,-90:] = 0
@@ -1145,30 +1145,30 @@ class HuntWaitTests(unittest.TestCase):
             if (x,y) == (237,641):
                 seen.append("搜索")
         self.tap.side_effect = tap
-        with patch("quest.open_search",return_value=shifted), patch("quest.search_panel",return_value=True):
+        with patch("game_packs.sgbh.tasks.report.quest.open_search",return_value=shifted), patch("game_packs.sgbh.tasks.report.quest.search_panel",return_value=True):
             self.run_hunt(["0/3"]*6,[Quest(17,0,1),Quest(17,1,1)])
         self.assertEqual(seen, ["scrollSearch","流寇","搜索"])
         self.rules.reserve.assert_called_once()
 
     def test_event_in_first_slot_does_not_hide_second_bandit_tab(self):
-        from quest import game_sample, reference, reveal_bandit_tab
+        from game_packs.sgbh.tasks.report.quest import game_sample, reference, reveal_bandit_tab
         image = reference("raid7").copy()
         image[690:799] = 0
         image[701:789,112:199] = game_sample("bandit_tab")
-        with patch("quest.search_panel",return_value=True):
+        with patch("game_packs.sgbh.tasks.report.quest.search_panel",return_value=True):
             self.assertEqual(reveal_bandit_tab(image,self.phone,self.frame,self.stop,self.log),(155,745))
         self.phone.request.assert_not_called()
 
     def test_search_carousel_stops_on_panel_change_cancel_or_two_swipes(self):
-        from quest import reveal_bandit_tab
+        from game_packs.sgbh.tasks.report.quest import reveal_bandit_tab
         for panels, cancelled, moves in (([True, False], False, 1),
                                         ([True], True, 1), ([True]*3, False, 2)):
             with self.subTest(cancelled=cancelled, panels=panels):
                 phone, stop = Mock(), Mock()
                 stop.is_set.return_value = False
                 stop.wait.return_value = cancelled
-                with patch("quest.search_panel", side_effect=panels), \
-                     patch("quest.bandit_tab", return_value=None), \
+                with patch("game_packs.sgbh.tasks.report.quest.search_panel", side_effect=panels), \
+                     patch("game_packs.sgbh.tasks.report.quest.bandit_tab", return_value=None), \
                      self.assertRaises(InterruptedError if cancelled else ReportRetry):
                     reveal_bandit_tab(None, phone, self.frame, stop, self.log)
                 self.assertEqual(phone.request.call_args_list, [unittest.mock.call("scrollSearch")] * moves)
@@ -1205,7 +1205,7 @@ class HuntWaitTests(unittest.TestCase):
         self.assertNotIn(("tap", 424, 399), self.events)
 
     def test_no_victory_exits_formation_then_dismisses_soft_search_panel(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         world = self.frame.return_value
         formation, target = reference("raid10"), reference("raid9")
         self.predictions = repeat("胜负难料")
@@ -1213,8 +1213,8 @@ class HuntWaitTests(unittest.TestCase):
         def exhausted(im):
             self.frame.side_effect = [formation, target, world, world]
             return None
-        with patch("quest.open_search", return_value=world), \
-                patch("quest.search_panel", side_effect=lambda im: im is target):
+        with patch("game_packs.sgbh.tasks.report.quest.open_search", return_value=world), \
+                patch("game_packs.sgbh.tasks.report.quest.search_panel", side_effect=lambda im: im is target):
             with self.assertRaisesRegex(RuntimeError, "无在征队伍"):
                 self.run_hunt(["0/3"]*5, [Quest(17,0,1)], locate=exhausted)
         x, y = self.tap.call_args.args[:2]
@@ -1232,31 +1232,31 @@ class HuntWaitTests(unittest.TestCase):
         self.rules.reserve.assert_not_called()
 
     def test_town_visible_behind_bandit_card_dismisses_once_before_reading_queue(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         card, world = reference("raid34"), reference("raid6")
         self.replay_map_after_formation([card, card, world, world], "无在征队伍")
         self.tap.assert_called_once_with(97, 422, 1.5)
         self.assertEqual(self.events[-1], ("queue", "0/3"))
 
     def test_town_without_bandit_portrait_never_taps_ground(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         self.replay_map_after_formation([reference("raid6")]*2, "无在征队伍")
         self.tap.assert_not_called()
 
     def test_persistent_bandit_card_never_repeats_ground_tap(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         self.replay_map_after_formation(repeat(reference("raid34")), "流寇信息卡")
         self.tap.assert_called_once()
 
     def test_bandit_portrait_without_attack_button_stops_without_a_tap(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         card = reference("raid34")
         self.hit.side_effect = lambda im, n, *args: n != 35 and not (im is card and n == 9)
         self.replay_map_after_formation([card], "攻击按钮")
         self.tap.assert_not_called()
 
     def test_bandit_card_with_obstructed_ground_stops_without_a_tap(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         card = reference("raid34").copy()
         card[412:432,87:107] = (10,140,250)
         self.replay_map_after_formation([card], "空白")

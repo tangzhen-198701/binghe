@@ -3,8 +3,8 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-from quest import game_sample
-from recruitment import recruit
+from game_packs.sgbh.tasks.report.quest import game_sample
+from game_packs.sgbh.tasks.daily.recruitment import recruit
 
 
 class RecruitmentTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class RecruitmentTests(unittest.TestCase):
                 self.image[y:y+55, left:left+174] = (36, 196, 255)
         self.task, self.daily = Mock(), Mock()
         self.daily.has_pending.return_value = False
-        self.enterContext(patch("recruitment.exit_city", side_effect=lambda im: im is self.home))
+        self.enterContext(patch("game_packs.sgbh.tasks.daily.recruitment.exit_city", side_effect=lambda im: im is self.home))
         self.task.reader.labels.side_effect = lambda im: (
             [("招贤馆", 260, 541)] if im is self.home else
             [("普通招募", 123, 320), ("高级招募", 353, 320), ("下次免费", 123, 544)])
@@ -37,7 +37,7 @@ class RecruitmentTests(unittest.TestCase):
         return self.task.click.call_args_list
 
     def test_reward_never_clicks_paid_redraw(self):
-        from recruitment import reward_exit
+        from game_packs.sgbh.tasks.daily.recruitment import reward_exit
         from test_beacon import canvas
         im = canvas(("rewards", 238, 180))
         self.assertIsNone(reward_exit(self.task.reader, im))
@@ -59,8 +59,40 @@ class RecruitmentTests(unittest.TestCase):
         self.text[0] = "招募一次免费"
         self.assertEqual(self.execute(2), [call((260, 541), 3), self.back])
 
+    def test_gold_paid_single_after_free_uses_same_pool_cooldown_and_two_scales(self):
+        from game_packs.sgbh.tasks.daily.recruitment import RecruitmentPage
+        for caption, timer, expected in [
+            ("招募一次","下次免费4分53秒","cost"),
+            ("招募十次","下次免费4分53秒",None),
+            ("招募一次","今日免费次数:1",None),
+            ("招募一次","下次免费",None),
+            ("招募一次","下次免费4分65秒",None),
+        ]:
+            with self.subTest(caption=caption,timer=timer):
+                def read(im,box,scale):
+                    if box[0] > 200:
+                        return "下次免费4分53秒"
+                    if box[1] < 560:
+                        return timer
+                    return "招房一、" if scale == 4 else caption
+                self.task.reader.read.side_effect = read
+                self.assertEqual(RecruitmentPage(self.task.reader,self.image).single_draw(0),expected)
+        self.green(0)
+        self.task.reader.read.side_effect = lambda im,box,s: (
+            "下次免费4分53秒" if box[1]<560 else "招募一次")
+        self.assertIsNone(RecruitmentPage(self.task.reader,self.image).single_draw(0))
+        self.task.click.assert_not_called()
+
+    def test_paid_fallback_never_overrides_free_or_conflicting_readings(self):
+        from game_packs.sgbh.tasks.daily.recruitment import RecruitmentPage
+        for scale,ambiguous in ((4,"招募一次免费"),(2,"招募十次"),(3,"免费")):
+            self.task.reader.read.side_effect = lambda im,box,s: (
+                "下次免费4分53秒" if box[1]<560 else ambiguous if s == scale
+                else "招房一、" if s == 4 else "招募一次")
+            self.assertIsNone(RecruitmentPage(self.task.reader,self.image).single_draw(0))
+
     def test_clipped_plaques_and_split_free_label(self):
-        from recruitment import RecruitmentPage
+        from game_packs.sgbh.tasks.daily.recruitment import RecruitmentPage
         self.green(0)
         self.task.reader.labels.side_effect = None
         self.task.reader.labels.return_value = [("普通招",110,322), ("高级招募/",354,324)]
@@ -91,7 +123,7 @@ class RecruitmentTests(unittest.TestCase):
 
     def test_free_reward_and_paid_other_pool_report_success(self):
         from test_beacon import canvas
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         self.green(0)
         paid = self.image.copy()
         paid[560:615,36:210] = (36,196,255)
@@ -143,7 +175,7 @@ class RecruitmentTests(unittest.TestCase):
         self.daily.confirm.assert_not_called()
 
     def test_new_hero_must_be_verified_and_never_dismissed_twice(self):
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         hero = self.hero_result()
         for second, extra in [(self.home, []), (hero.copy(), [call((238,830))])]:
             self.task.click.reset_mock()

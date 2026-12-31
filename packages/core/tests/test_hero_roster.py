@@ -3,8 +3,8 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from hero_roster import Card, visible, bonuses, _covered_troop
-from guided_star import universal_type, single_stock
+from game_packs.sgbh.tasks.hero.hero_roster import Card, visible, bonuses, _covered_troop
+from game_packs.sgbh.tasks.hero.guided_star import universal_type, single_stock
 
 
 class RosterTests(TestCase):

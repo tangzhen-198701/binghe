@@ -2,10 +2,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 import numpy as np
 
-import bandit_formation as fight
-import guided_star as star
-from quest import ReportRetry, reference
-from star_upgrade import Dialog
+from game_packs.sgbh.tasks.world import bandit_formation as fight
+from game_packs.sgbh.tasks.hero import guided_star as star
+from game_packs.sgbh.tasks.report.quest import ReportRetry, reference
+from game_packs.sgbh.tasks.hero.star_upgrade import Dialog
 
 
 class GuidedStarTests(TestCase):
@@ -130,8 +130,8 @@ class BanditTests(TestCase):
             count += 60
         phone.request.side_effect = drag
         with patch.object(fight,"knobs",return_value=[(162,399),(162,496)]), \
-             patch("menghuo_poll.troops",side_effect=lambda *_:count), \
-             patch("menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))):
+             patch("game_packs.sgbh.tasks.events.menghuo_poll.troops",side_effect=lambda *_:count), \
+             patch("game_packs.sgbh.tasks.events.menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))):
             self.assertIs(fight.reinforce(Mock(),phone,lambda:image,stop,Mock(),10000,image,
                                           lambda _:count>=120),image)
         self.assertEqual(count,120)
@@ -148,8 +148,8 @@ class BanditTests(TestCase):
                     count += 10
             phone.request.side_effect = drag
             with patch.object(fight,"knobs",return_value=[(310,399),(162,496)]), \
-                 patch("menghuo_poll.troops",side_effect=lambda *_:count), \
-                 patch("menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))):
+                 patch("game_packs.sgbh.tasks.events.menghuo_poll.troops",side_effect=lambda *_:count), \
+                 patch("game_packs.sgbh.tasks.events.menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))):
                 def run():
                     return fight.reinforce(Mock(),phone,lambda:image,stop,Mock(),9999,image,
                                            lambda _: win and count>=110)
@@ -171,8 +171,8 @@ class BanditTests(TestCase):
         stop, phone, tap = Mock(), Mock(), Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         image = np.zeros((846,476,3), np.uint8)
-        with patch("menghuo_poll.troops",return_value=0), \
-             patch("menghuo_poll.match_text",return_value=("", "0")), \
+        with patch("game_packs.sgbh.tasks.events.menghuo_poll.troops",return_value=0), \
+             patch("game_packs.sgbh.tasks.events.menghuo_poll.match_text",return_value=("", "0")), \
              self.assertRaisesRegex(ReportRetry, "无法判断可用兵力"):
             fight.minimize(Mock(),phone,lambda:image,tap,stop,Mock(),2150000,image)
         phone.request.assert_called_once_with("scrollFormation")
@@ -216,8 +216,8 @@ class BanditTests(TestCase):
                 taps.append(x)
                 count += 1 if x>200 else -1
             phone.request.side_effect = drag
-            with patch("menghuo_poll.troops",side_effect=lambda *_:count), \
-                 patch("menghuo_poll.match_text",side_effect=lambda *_: ("",str(count*100))), \
+            with patch("game_packs.sgbh.tasks.events.menghuo_poll.troops",side_effect=lambda *_:count), \
+                 patch("game_packs.sgbh.tasks.events.menghuo_poll.match_text",side_effect=lambda *_: ("",str(count*100))), \
                  patch.object(fight,"knobs",side_effect=lambda _: [(162+round(count*228/25000),399)]):
                 fight.minimize(reader,phone,frame,tap,stop,Mock(),target,frame())
                 self.assertEqual(count,result)
@@ -244,8 +244,8 @@ class BanditTests(TestCase):
             nonlocal count
             count += 1 if x>200 else -1
         phone.request.side_effect = drag
-        with patch("menghuo_poll.troops",side_effect=lambda *_:count), \
-             patch("menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))), \
+        with patch("game_packs.sgbh.tasks.events.menghuo_poll.troops",side_effect=lambda *_:count), \
+             patch("game_packs.sgbh.tasks.events.menghuo_poll.match_text",side_effect=lambda *_:("",str(count*100))), \
              patch.object(fight,"knobs",side_effect=lambda _:[(162+round(count*228/25000),399)]):
             fight.minimize(reader,phone,frame,tap,stop,log,target,frame())
         self.assertEqual(count,21501)

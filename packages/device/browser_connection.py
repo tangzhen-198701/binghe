@@ -18,8 +18,7 @@ import numpy as np
 
 # Only the old desktop screenshot and the worker RPC use this toolbar offset.
 # Game coordinates are local to the calibrated area in both web modes.
-GAME_SIZE = (476, 846)
-GAME_LEFT, GAME_TOP = 484, 182
+from sgbh_adapter import GAME_LEFT, GAME_SIZE, GAME_TOP
 GAME_AREA = (slice(GAME_TOP, GAME_TOP + GAME_SIZE[1]), slice(GAME_LEFT, GAME_LEFT + GAME_SIZE[0]))
 
 
@@ -78,7 +77,7 @@ class BrowserConnection:
         grade = ("超清" if min(w,width)>=1080 and min(h,height)>=1920 else
                  "高清" if min(w,width)>=720 and min(h,height)>=1280 else "原图不足高清")
         name = "无窗口网页" if self.headless else "可视网页"
-        message = f"{name} · {grade} · 输出截图 {width}×{height}，按钮定位 476×846"
+        message = f"{name} · {grade} · 输出截图 {width}×{height}，按钮定位 {GAME_SIZE[0]}×{GAME_SIZE[1]}"
         if result.get("source"):
             message += " · " + result["source"]
         if changed_reason and result.get("reason"):

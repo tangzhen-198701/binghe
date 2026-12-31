@@ -12,8 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "packages" / p) for p in ("core", "device")]
 from browser_connection import BrowserConnection
-from daily import Reader
-from daily_policy import amount
+from game_packs.sgbh.tasks.daily.daily import Reader
+from game_packs.sgbh.policies.daily_policy import amount
 
 FIELDS = "七擒孟获 演武场 同盟科技 他人商队 今日剩余抢夺次数4 免费刷新次数5 主线任务 任务奏报 采集木材 资源采集 269万 267.4万 276.4万 138.1万 90.8万 48.1万 217万 241.7万 176/200 250000".split()
 

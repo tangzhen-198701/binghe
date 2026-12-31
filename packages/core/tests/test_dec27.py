@@ -4,18 +4,18 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import daily
-import quest
-import poll_campaign
-from gameplay import current_rules
-from round_audit import verdict
+from game_packs.sgbh.tasks.daily import daily
+from game_packs.sgbh.tasks.report import quest
+from game_packs.sgbh.tasks.events import poll_campaign
+from game_packs.sgbh.policies.gameplay import current_rules
+from game_packs.sgbh.execution.round_audit import verdict
 
 
 class Recovery(unittest.TestCase):
     def test_resource_search_twilight_needs_clear_snow_and_magnifier(self):
         im = np.zeros((846,476,3),np.uint8)
-        with patch("quest.search_panel",return_value=True), patch("town_queue.drawer_handle",return_value=(18,381)), \
-             patch("quest.search_icon",return_value=(41,403)) as lens:
+        with patch("game_packs.sgbh.tasks.report.quest.search_panel",return_value=True), patch("game_packs.sgbh.navigation.town_queue.drawer_handle",return_value=(18,381)), \
+             patch("game_packs.sgbh.tasks.report.quest.search_icon",return_value=(41,403)) as lens:
             for tint in ((246,182,171),(201,134,137)):
                 im[321:350,174:203] = tint
                 tap = Mock()
@@ -33,7 +33,7 @@ class Recovery(unittest.TestCase):
         im = np.zeros((846,476,3), np.uint8)
         im[300:360,173:205] = (252,218,208)
         tap = Mock()
-        with patch('quest.search_panel',return_value=True), patch('town_queue.drawer_handle',return_value=(18,381)):
+        with patch('game_packs.sgbh.tasks.report.quest.search_panel',return_value=True), patch('game_packs.sgbh.navigation.town_queue.drawer_handle',return_value=(18,381)):
             quest.tap_clear_snow(im,tap,98,422)
             x,y,_ = tap.call_args.args
             self.assertTrue(173 < x < 205 and 300 < y < 360)
@@ -46,7 +46,7 @@ class Recovery(unittest.TestCase):
         d.count.return_value = 0
         d.frame.return_value = d.last = quest.reference("daily/34")
         policy = current_rules()
-        with daily.gather_round(), patch("quest.queue_offer_close",return_value=(440,298)), patch.object(d,"home",return_value=True):
+        with daily.gather_round(), patch("game_packs.sgbh.tasks.report.quest.queue_offer_close",return_value=(440,298)), patch.object(d,"home",return_value=True):
             d.tap.return_value = d.last
             daily.Daily.leave_resource(d,None)
             self.assertIn("队列已满",daily.gather_block(d,"铁矿",policy))
@@ -85,14 +85,14 @@ class Recovery(unittest.TestCase):
         self.assertEqual(verdict(["信函领取 · 征战按钮置灰，暂无可确认奖励","信函领取 · 同盟已领取，确认奖励提示"])[0],"有成功记录")
 
     def test_campaign_stays_with_campaign_when_line_also_mentions_heroes(self):
-        from round_audit import Round
+        from game_packs.sgbh.execution.round_audit import Round
         report = Round("普通",[("每日任务",("每日必做","群雄讨董"))],current_rules())
         report.enter("每日任务")
         report.record("讨伐 · 上次战败后未确认武将培养提升，本次仅检查宝箱")
         self.assertEqual(report.timeline[-1][2],"讨伐")
 
     def test_switch_dialog_misread_cancel_cannot_authorize_a_switch(self):
-        import alliance_board as ab
+        from game_packs.sgbh.tasks.alliance import alliance_board as ab
         im = np.zeros((846,476,3),np.uint8)
         im[516:568,24:160] = (30,40,220)
         reader = Mock()
@@ -104,7 +104,7 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(ab.dialog(reader,im))
 
     def test_gift_requires_stock_and_one(self):
-        import alliance_board as ab
+        from game_packs.sgbh.tasks.alliance import alliance_board as ab
         reader = Mock()
         im = np.zeros((846,476,3),np.uint8)
         for x in (132,344):
@@ -128,19 +128,19 @@ class Recovery(unittest.TestCase):
 
     def test_guided_arrow_needs_visible_strokes(self):
         from test_star_upgrade import detail
-        import star_upgrade as star
+        from game_packs.sgbh.tasks.hero import star_upgrade as star
         im = detail(16)
         im[504:540,364:402] = 0
         im[510:533,374:392] = (223,153,44)
         im[514:519,375:391] = 255
         im[518:532,378:388] = 255
-        with patch("task_guides.near_target",return_value=True):
+        with patch("game_packs.sgbh.vision.task_guides.near_target",return_value=True):
             self.assertEqual(star.detail(im,star.GUIDED,guided=True),(16,(383,522)))
             im[514:532,375:391] = 0
             self.assertIsNone(star.detail(im,star.GUIDED,guided=True))
 
     def test_hero_level_full_text_fallback(self):
-        import hero_training as hero
+        from game_packs.sgbh.tasks.hero import hero_training as hero
         reader = Mock()
         reader.read.return_value = ""
         reader.labels.return_value = [("等级59",83,574),("等级4",242,659)]
@@ -149,7 +149,7 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(hero.detail_level(reader,None,hero.FIRST))
 
     def test_disabled_xp_with_red_cost_is_a_shortage_only(self):
-        import hero_training as hero
+        from game_packs.sgbh.tasks.hero import hero_training as hero
         im = np.zeros((846,476,3),np.uint8)
         im[690:746,136:340] = 145
         im[724:732,202:245] = (0,0,220)
@@ -164,7 +164,7 @@ class Recovery(unittest.TestCase):
             self.assertNotIn("经验不足",hero.upgrade_block_reason(reader,im))
 
     def test_stalled_speed_menu_never_repeats(self):
-        from main_task import MainTask
+        from game_packs.sgbh.tasks.report.main_task import MainTask
         stop,tap = Mock(),Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         im = np.zeros((846,476,3),np.uint8)
@@ -178,7 +178,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(tap.call_count,1)
 
     def test_mail_button_ocr_on_selected_tab_only(self):
-        import mail_rewards as mail
+        from game_packs.sgbh.tasks.daily import mail_rewards as mail
         im = np.zeros((846,476,3),np.uint8)
         reader = Mock()
         reader.labels.return_value = [("一键已读领取",322,662)]
@@ -190,7 +190,7 @@ class Recovery(unittest.TestCase):
             self.assertIsNone(mail.tab_state(im,0,reader))
 
     def test_claim_can_verify_disappearance_without_reclick(self):
-        import beacon
+        from game_packs.sgbh.tasks.beacon import beacon
         from test_beacon import board
         d = Mock()
         d.last = board(("check",224,195),("blue_tip",208,245))
@@ -204,7 +204,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(d.tap.call_count,2)
 
     def test_campaign_arrives_at_defeat_locks_retry(self):
-        from main_task import MainTask
+        from game_packs.sgbh.tasks.report.main_task import MainTask
         from contextlib import closing
         import sqlite3
         reader,stop,tap = Mock(),Mock(),Mock()
@@ -214,7 +214,7 @@ class Recovery(unittest.TestCase):
         reader.labels.return_value = [("小技巧",237,351),("提升武将",129,402),
             ("取得更强力的武将",166,477),("点击任意位置退出",238,816)]
         task = MainTask(reader,lambda:im,tap,stop,Mock(),300,Mock())
-        with closing(sqlite3.connect(":memory:")) as db, patch("poll_campaign.page",return_value=None):
+        with closing(sqlite3.connect(":memory:")) as db, patch("game_packs.sgbh.tasks.events.poll_campaign.page",return_value=None):
             task.build_db = db
             task.campaign()
             self.assertTrue(poll_campaign.campaign_state(db))
@@ -222,10 +222,10 @@ class Recovery(unittest.TestCase):
             self.assertEqual(tap.call_args.args[:2],(238,816))
 
     def test_event_absence_requires_readable_menu(self):
-        import dongzhuo
+        from game_packs.sgbh.tasks.events import dongzhuo
         d = Mock()
         d.last = np.zeros((846,476,3),np.uint8)
-        with patch("dongzhuo.find_event_card",return_value=None):
+        with patch("game_packs.sgbh.tasks.events.dongzhuo.find_event_card",return_value=None):
             for lines,expected in [([("每日任务",70,355),("演武场",70,570)],"条件不满足"),
                                   ([],"尝试失败")]:
                 d.reader.labels.return_value = lines
@@ -233,7 +233,7 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(verdict([d.report.call_args.args[0]])[0],expected)
 
     def test_build_menu_can_drift_by_two_pixels(self):
-        from main_task import MainTask
+        from game_packs.sgbh.tasks.report.main_task import MainTask
         stop,tap,reader = Mock(),Mock(),Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         reader.labels.return_value = []
@@ -247,7 +247,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual([c.args[:2] for c in tap.call_args_list],[(274,505)])
 
     def test_delayed_dong_result_only_closes_verified_notice(self):
-        import dongzhuo
+        from game_packs.sgbh.tasks.events import dongzhuo
         im = np.zeros((846,476,3),np.uint8)
         reader = Mock()
         fields = {145:"新纪录",32:"对董卓大军造成了12345的伤害,刷新了今天的伤害记录!",151:"确定"}
@@ -258,18 +258,18 @@ class Recovery(unittest.TestCase):
             self.assertIsNone(dongzhuo.record_close(reader,im))
 
     def test_timer_only_selects_matching_pinned_target(self):
-        from report_build import centered
+        from game_packs.sgbh.tasks.report.report_build import centered
         task = Mock(build_target="使节馆舍等级达到22级")
         task.reader.labels.return_value = [("时1分30秒",243,423),("使节馆舍等级达到22级(21/22)",152,692)]
         task.reader.read.return_value = "时1分30秒"
-        with patch("town_queue.queue_map",return_value="城内"):
+        with patch("game_packs.sgbh.navigation.town_queue.queue_map",return_value="城内"):
             self.assertEqual(centered(task,None),(238,400))
             task.build_target = "铁矿等级达到22级"
             self.assertIsNone(centered(task,None))
 
     def test_first_card_navigation_retries_only_on_verified_roster(self):
-        from main_task import MainTask
-        import hero_training as hero
+        from game_packs.sgbh.tasks.report.main_task import MainTask
+        from game_packs.sgbh.tasks.hero import hero_training as hero
         reader,stop,tap = Mock(),Mock(),Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         roster = np.zeros((846,476,3),np.uint8)
@@ -286,7 +286,7 @@ class Recovery(unittest.TestCase):
                 upgrade.assert_called_once_with(detail,hero.FIRST,64)
 
     def test_right_clipped_hand_maps_to_last_roster_column(self):
-        from guided_star import guided_slot
+        from game_packs.sgbh.tasks.hero.guided_star import guided_slot
         im = np.zeros((846,476,3),np.uint8)
         palm = quest.game_sample("guide_palm")[:,:,0] > 127
         visible = palm[:,:62]
@@ -296,7 +296,7 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(guided_slot(im))
 
     def test_notice_is_not_a_generic_confirmation(self):
-        import beacon
+        from game_packs.sgbh.tasks.beacon import beacon
         im = np.zeros((846,476,3),np.uint8)
         for x in (247,360):
             im[427:460,x-43:x+43] = (201,156,44)
@@ -312,7 +312,7 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(beacon.contest_notice(reader,im))
 
     def test_contest_confirmation_never_toggles_twice(self):
-        import beacon
+        from game_packs.sgbh.tasks.beacon import beacon
         d = Mock()
         d.last = "off"
         def frame(delay):
@@ -321,7 +321,7 @@ class Recovery(unittest.TestCase):
             d.last = "on" if x==180 else "reward"
         d.frame.side_effect = frame
         d.tap.side_effect = tap
-        with patch("beacon.contest_notice",side_effect=lambda r,i: {"off":"未勾选","on":"已勾选"}.get(i)):
+        with patch("game_packs.sgbh.tasks.beacon.beacon.contest_notice",side_effect=lambda r,i: {"off":"未勾选","on":"已勾选"}.get(i)):
             beacon.accept_contest(d)
             self.assertEqual([a.args[:2] for a in d.tap.call_args_list],[(180,506),(247,443)])
             d.last = "off"
@@ -332,13 +332,13 @@ class Recovery(unittest.TestCase):
             self.assertEqual(d.tap.call_count,1)
 
     def test_title_inside_tooltip_wins_over_background(self):
-        from alliance_board import tooltip
+        from game_packs.sgbh.tasks.alliance.alliance_board import tooltip
         lines = [("同日月",53,73),("武将装备高级随机宝箱",168,81),("已拥有:42",116,106)]
         self.assertEqual(tooltip(lines,(106,248)),"武将装备高级随机宝箱")
         self.assertIsNone(tooltip(lines+[("武将碎片",158,80)],(106,248)))
 
     def test_training_missing_initial_glyph_requires_timer_and_order(self):
-        from troop_training import busy_button
+        from game_packs.sgbh.tasks.city.troop_training import busy_button
         im = np.zeros((846,476,3),np.uint8)
         im[698:741,248:287] = (200,150,40)
         fields = {286:"加速",110:"练中",151:"正在训练471个步兵校尉",197:"步兵什长",282:"05:55:29"}

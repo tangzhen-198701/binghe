@@ -6,10 +6,10 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
-from gameplay import current_rules
-from rogue import ReportView
-from round_audit import RoundEvents
-from runner import Rules, cycle
+from game_packs.sgbh.policies.gameplay import current_rules
+from game_packs.sgbh.tasks.world.rogue import ReportView
+from game_packs.sgbh.execution.round_audit import RoundEvents
+from game_packs.sgbh.execution.runner import Rules, cycle
 
 
 def setUpModule():
@@ -53,7 +53,7 @@ class RogueTest(unittest.TestCase):
         self.phone.screen.side_effect = screen
         counts = ["1/3", "0/3", "0/3"] if getattr(self, "busy", False) else ["0/3", "0/3"]
         counts += ["1/3", "0/3", "0/3"]
-        with patch("quest.queue_count", side_effect=counts):
+        with patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=counts):
             return cycle([self.task], self.phone, self.vision, self.rules,
                          self.stop, print, dry)
 
@@ -91,7 +91,7 @@ class RogueTest(unittest.TestCase):
         self.assertIn("本组执行失败", reason)
 
     def test_soft_formation_labels_reject_occlusion_and_dimmed_panels(self):
-        from rogue import resampled_formation_label
+        from game_packs.sgbh.tasks.world.rogue import resampled_formation_label
         panel = self.ref(10)
         title = panel[85:107,190:285]
         softened = cv2.GaussianBlur(panel[83:109,188:287], (5,5), 1)
@@ -145,7 +145,7 @@ class RogueTest(unittest.TestCase):
         self.assertEqual(self.rules.count("流寇"), 2)
 
     def test_bar_only_when_visible(self):
-        from rogue import energy_floor
+        from game_packs.sgbh.tasks.world.rogue import energy_floor
         self.assertEqual(energy_floor(np.zeros((846,476,3), np.uint8)), 0)
         for n, value in ((23,200),(190,190)):
             estimate = energy_floor(self.ref(n))
@@ -154,8 +154,8 @@ class RogueTest(unittest.TestCase):
 
 class BackgroundOcrTests(unittest.TestCase):
     def test_report_resumes_scoreboard_before_map_without_starting_another_duel(self):
-        from quest import reference
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, stop, vision = Mock(mode="background"), Mock(), Mock()
         stop.is_set.return_value = stop.wait.return_value = False
         vision.load.side_effect = reference
@@ -171,8 +171,8 @@ class BackgroundOcrTests(unittest.TestCase):
             self.assertFalse(ready(reference("daily/12")))
             return result
 
-        with patch("daily.Reader"), patch("daily.Daily") as factory, \
-                patch("web_ready.wait_ready", side_effect=capture), patch("quest.hunt") as hunt:
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader"), patch("game_packs.sgbh.tasks.daily.daily.Daily") as factory, \
+                patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=capture), patch("game_packs.sgbh.tasks.report.quest.hunt") as hunt:
             factory.return_value.last = world
             run_rogue({"raid3":True, "continuous":True},phone,vision,Mock(),stop,Mock(),False)
             factory.return_value.report_arena.assert_called_once_with(resume_result=True)
@@ -181,8 +181,8 @@ class BackgroundOcrTests(unittest.TestCase):
             phone.click.assert_not_called()
 
     def test_dimmed_town_button_is_not_a_ready_map(self):
-        from quest import reference
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, stop, vision = Mock(mode="background"), Mock(), Mock()
         stop.is_set.return_value = stop.wait.return_value = False
         vision.load.side_effect = reference
@@ -190,14 +190,14 @@ class BackgroundOcrTests(unittest.TestCase):
             self.assertTrue(ready(reference("raidqueue")))
             self.assertFalse(ready(reference("raidqueue")//5))
             raise InterruptedError
-        with patch("daily.Reader"), patch("web_ready.wait_ready",side_effect=capture):
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader"), patch("game_packs.sgbh.navigation.web_ready.wait_ready",side_effect=capture):
             with self.assertRaises(InterruptedError):
                 run_rogue({"raid3":True},phone,vision,Mock(),stop,Mock(),False)
         phone.click.assert_not_called()
 
     def test_soft_rogue_search_sheet_is_recognized_before_resuming(self):
-        from quest import reference
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.report.quest import reference
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         panel = reference("raid8").copy()
         for top, bottom in ((468, 516), (621, 659)):
             panel[top:bottom] = cv2.GaussianBlur(panel[top:bottom], (7, 7), 1.35)
@@ -213,18 +213,18 @@ class BackgroundOcrTests(unittest.TestCase):
             self.assertFalse(ready(other))
             raise InterruptedError
 
-        with patch("daily.Reader"), patch("web_ready.wait_ready", side_effect=check_ready):
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader"), patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=check_ready):
             with self.assertRaises(InterruptedError):
                 run_rogue({"continuous": True}, phone, vision, Mock(), stop, Mock(), False)
         phone.click.assert_not_called()
 
     def test_failed_health_check_never_clicks_or_registers_dispatch(self):
-        from daily import Pause
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.daily.daily import Pause
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, rules, vision = Mock(mode="background"), Mock(), Mock()
         stop = Mock()
         stop.is_set.return_value = False
-        with patch("daily.Reader") as reader, patch("web_ready.wait_ready") as ready:
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader") as reader, patch("game_packs.sgbh.navigation.web_ready.wait_ready") as ready:
             reader.return_value.check_available.side_effect = Pause("中文 OCR 语言包缺失")
             with self.assertRaisesRegex(Pause, "语言包"):
                 run_rogue({}, phone, vision, rules, stop, Mock(), False)
@@ -233,13 +233,13 @@ class BackgroundOcrTests(unittest.TestCase):
         rules.reserve.assert_not_called()
 
     def test_read_only_preview_checks_ocr_without_clicking(self):
-        from rogue import run_rogue
+        from game_packs.sgbh.tasks.world.rogue import run_rogue
         phone, rules, vision, log = Mock(mode="background"), Mock(), Mock(), Mock()
         stop = Mock()
         stop.is_set.return_value = False
         image = np.zeros((846, 476, 3), np.uint8)
         vision.load.return_value = image
-        with patch("daily.Reader") as reader, patch("web_ready.wait_ready", return_value=image):
+        with patch("game_packs.sgbh.tasks.daily.daily.Reader") as reader, patch("game_packs.sgbh.navigation.web_ready.wait_ready", return_value=image):
             self.assertFalse(run_rogue({}, phone, vision, rules, stop, log, True))
             reader.return_value.check_available.assert_called_once()
             reader.return_value.close.assert_called_once()

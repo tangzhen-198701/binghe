@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
-from building_memory import labels, on_city
+from game_packs.sgbh.tasks.city.building_memory import labels, on_city
 
 
 class BuildingTest(unittest.TestCase):
@@ -11,7 +11,7 @@ class BuildingTest(unittest.TestCase):
     def test_reject(self):
         self.assertFalse(labels("需要火炉10级\n厨房升级到9级\n火炉8级\n火炉9级"))
 
-    @patch("building_memory.remember")
+    @patch("game_packs.sgbh.tasks.city.building_memory.remember")
     def test_record(self, save):
         reader = Mock()
         reader.labels.return_value = [("厨房8级",220,320),("火炉10级",230,397)]

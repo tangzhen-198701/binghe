@@ -69,9 +69,8 @@ class Vision:
             if not task["enabled"]:
                 continue
             if task.get("raid3"):
-                for n in (4,6,7,8,9,10,12,23,31,34,35,190):
-                    if self.load(f"raid{n}").shape != (846,476,3):
-                        raise ValueError("流寇模板尺寸错误")
+                from sgbh_adapter import check_raid_templates
+                check_raid_templates(self.load)
                 continue
             for step in (
                 task["steps"]

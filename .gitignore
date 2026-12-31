@@ -1,4 +1,5 @@
 .venv/
+.venv-training/
 __pycache__/
 profiles/
 debug/

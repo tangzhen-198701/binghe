@@ -3,9 +3,9 @@ from unittest.mock import Mock, patch, call
 
 import numpy as np
 
-import beacon_rally as r
-import beacon_missions as m
-from gameplay import load_rules
+from game_packs.sgbh.tasks.beacon import beacon_rally as r
+from game_packs.sgbh.tasks.beacon import beacon_missions as m
+from game_packs.sgbh.policies.gameplay import load_rules
 
 
 class Rally(unittest.TestCase):
@@ -18,7 +18,7 @@ class Rally(unittest.TestCase):
         self.assertEqual(m.detail(reader, None), ("集结营寨", 21))
 
     def test_wheat_first_row_and_quantity_limits(self):
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         im = np.zeros((846,476,3), np.uint8)
         im[90:128,158:209] = sample("rally_wheat")
         self.assertEqual(r._icons(im, None)[0][:2], (183,109))
@@ -123,7 +123,7 @@ class Rally(unittest.TestCase):
     def test_late_rally_card_requires_two_identical_frames_before_click(self):
         d = self.d
         with patch.object(r,"_opening",side_effect=[None,(210,311),(210,311),None,None,None]), \
-             patch.object(r,"_cross",return_value=None), patch("frame_diagnostics.failure") as failure:
+             patch.object(r,"_cross",return_value=None), patch("infrastructure.frame_diagnostics.failure") as failure:
             self.assertEqual(r.dispatch(d,"军情",100,0),(None,None,False))
         d.tap.assert_called_once_with(210,311,2)
         d.record.assert_not_called()
@@ -136,7 +136,7 @@ class Rally(unittest.TestCase):
             d.reset_mock()
             with patch.object(r,"_opening",side_effect=lambda reader,im,attack: (240,294) if attack else None), \
                  patch.object(r,"queue_offer_close",side_effect=[(440,298),second]), \
-                 patch.object(r,"_cross",return_value=(431,250)), patch("frame_diagnostics.failure") as failure:
+                 patch.object(r,"_cross",return_value=(431,250)), patch("infrastructure.frame_diagnostics.failure") as failure:
                 self.assertEqual(r.dispatch(d,"军情",100,0),(None,None,False))
                 self.assertEqual(d.tap.call_args_list,[call(240,294,2)] + ([call(440,298,1)] if second else []))
                 d.record.assert_not_called()
@@ -149,7 +149,7 @@ class Rally(unittest.TestCase):
         with patch.object(r,"_opening",return_value=(210,311)), \
              patch.object(r,"queue_offer_close",return_value=None), \
              patch.object(r,"formation",return_value=None), \
-             patch("frame_diagnostics.failure") as failure:
+             patch("infrastructure.frame_diagnostics.failure") as failure:
             self.assertEqual(r.dispatch(d,"军情",100,0),(None,None,False))
         self.assertEqual(d.tap.call_count,2)
         d.record.assert_not_called()
@@ -159,7 +159,7 @@ class Rally(unittest.TestCase):
     def test_changed_attack_button_never_retries_or_taps(self):
         d = self.d
         with patch.object(r,"_opening",side_effect=[(210,311),(212,311)]) as read, \
-             patch("frame_diagnostics.failure") as failure:
+             patch("infrastructure.frame_diagnostics.failure") as failure:
             self.assertEqual(r.dispatch(d,"军情",100,0),(None,None,False))
         self.assertEqual(read.call_count,2)
         failure.assert_called_once()
@@ -171,7 +171,7 @@ class Rally(unittest.TestCase):
             with patch.object(m,"detail",return_value=("集结营寨",22)), \
                  patch.object(m,"go_button",return_value=(247,229)), \
                  patch.object(m,"board_stamina",return_value=stamina), \
-                 patch.object(m,"close_detail"), patch("frame_diagnostics.failure") as failure:
+                 patch.object(m,"close_detail"), patch("infrastructure.frame_diagnostics.failure") as failure:
                 self.assertEqual(m.Missions(d,load_rules()).try_pin(d,(247,229),80),80)
                 failure.assert_called_once()
                 self.assertIs(failure.call_args.args[2],d.last)

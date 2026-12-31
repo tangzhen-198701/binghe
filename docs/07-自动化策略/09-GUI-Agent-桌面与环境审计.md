@@ -10,17 +10,17 @@
 
 | 边界 | 现有调用和数据 | 接入建议 |
 |---|---|---|
-| 启动 | 根目录 `start.cmd` 检查工作区依赖和虚拟环境。经 `pnpm start`、`apps/desktop/package.json`、`scripts/python.mjs start` 到 `scripts/desktop.py`，设置三个源码搜索路径和崩溃日志，再用 `runpy` 进入 [app.py](../../apps/desktop/app.py) 的 Tk 主循环。 | 保持入口不变。离线 Agent 另设 CLI，避免导入 `app.py` 时初始化日志、切换工作目录和创建 `profiles/`。 |
-| 配置 | `App.__init__` 从 `profiles/tasks.json` 的“贼寇”条目恢复 `desktop_plan` 和 `desktop_poll`。核对 `packages/core/plan_settings.py` 的 `plan_rows`、`poll_options` 和桌面 `task_board.py` 的 `TaskBoard.selected`、`poll_board.py` 的 `PollBoard.selection`。 | 复用排序、子项展开和旧配置迁移。保存时不要把折叠误作停用。轮询启用同盟但取消自动同盟战争可触发停止集结，不能简单按未勾选跳过。 |
+| 启动 | 根目录 `start.cmd` 检查工作区依赖和虚拟环境。经 `pnpm start`、`apps/desktop/package.json`、`scripts/python.mjs start` 到 `scripts/desktop.py`，设置三个源码搜索路径和崩溃日志，再用 `runpy` 进入 [app.py](../../apps/desktop/sgbh_ui/app.py) 的 Tk 主循环。 | 保持入口不变。离线 Agent 另设 CLI，避免导入 `app.py` 时初始化日志、切换工作目录和创建 `profiles/`。 |
+| 配置 | `App.__init__` 从 `profiles/tasks.json` 的“贼寇”条目恢复 `desktop_plan` 和 `desktop_poll`。核对 `packages/core/game_packs/sgbh/policies/plan_settings.py` 的 `plan_rows`、`poll_options` 和桌面 `task_board.py` 的 `TaskBoard.selected`、`poll_board.py` 的 `PollBoard.selection`。 | 复用排序、子项展开和旧配置迁移。保存时不要把折叠误作停用。轮询启用同盟但取消自动同盟战争可触发停止集结，不能简单按未勾选跳过。 |
 | 确认 | 主窗 `App.open_rotation` → [RotationPanel.start](../../apps/desktop/rotation_panel.py) → `App.run(False, rotation=…)` → `App.run_web` → `RotationPanel.launch`。即使只选一个账号也走这条路径。面板核对本地目录、询问执行确认并深拷贝任务。 | 以后另传独立的 Agent 设置快照、获准的测试环境标识和技能范围。保留 `Gameplay.for_task` 计算的实际限制，避免按提示文字重建权限。 |
-| 调度 | [account_pool.py](../../apps/desktop/account_pool.py) 的 `supervise` → [rotation.rotate](../../packages/core/rotation.py) → `account_pool.turn`。线程池按并发限额错峰拉起每号独立的 Python 子进程。正常结束可冷却后回到队尾，抛错的账号本批暂停。 | 复用这一个调度器。推理用有界队列，结果必须匹配工作进程的会话和帧。切号、超时或停止后丢掉迟到结果，严禁另一线程同时操作游戏。 |
-| 账号执行 | [account_worker.run](../../apps/desktop/account_worker.py) 核对 `ICE_ROTATION_KEY` 和重载规则的 `repr(policy)`，设置 `rotation.account_state`。随后检查 `poll_clock.skip_browser`，进入 `rule_session`、`home_session` 和 `BrowserConnection("background", headless=…, log_dir=log_dir)`，调用 `wait_ready`。常规任务再走 `DesktopExecutor.execute_plan(single_round=True)`，继承自 [TaskExecutor](../../packages/core/plan_executor.py)。 | 只读分支在正式任务准备之前分流。目录存在及取图成功只证明可取帧，角色仍需人工核验。角色、环境、授权范围未确认时不能进入 Agent 执行分支。 |
+| 调度 | [account_pool.py](../../apps/desktop/account_pool.py) 的 `supervise` → [rotation.rotate](../../packages/core/scheduler/rotation.py) → `account_pool.turn`。线程池按并发限额错峰拉起每号独立的 Python 子进程。正常结束可冷却后回到队尾，抛错的账号本批暂停。 | 复用这一个调度器。推理用有界队列，结果必须匹配工作进程的会话和帧。切号、超时或停止后丢掉迟到结果，严禁另一线程同时操作游戏。 |
+| 账号执行 | [account_worker.run](../../apps/desktop/account_worker.py) 核对 `ICE_ROTATION_KEY` 和重载规则的 `repr(policy)`，设置 `rotation.account_state`。随后检查 `poll_clock.skip_browser`，进入 `rule_session`、`home_session` 和 `BrowserConnection("background", headless=…, log_dir=log_dir)`，调用 `wait_ready`。常规任务再走 `DesktopExecutor.execute_plan(single_round=True)`，继承自 [TaskExecutor](../../packages/core/game_packs/sgbh/execution/plan_executor.py)。 | 只读分支在正式任务准备之前分流。目录存在及取图成功只证明可取帧，角色仍需人工核验。角色、环境、授权范围未确认时不能进入 Agent 执行分支。 |
 
 模板根目录依旧是 `profiles/`。轮转账号使用 `profiles/accounts/<key>/` 下的 `tasks.json`、`runs.db`、`daily/history.db`、`last_poll` 和日志。Chrome 另用系统本地应用数据目录。账号备注可修改或重复，不能用作状态主键。旧目录的额度和待核实记录不会自动带入轮转账号，切换入口前须人工核对未决操作。Agent 的训练库和回放库应独立放置，不能直接打开生产数据库写入。
 
 轮询有三个时间尺度。调度器控制账号冷却，worker 依据 `last_poll` 与 `poll_interval_seconds` 决定本轮是否传入轮询，`poll_clock.waiting/run_check` 另查单项时间。只有满足条件的纯轮询计划才可能在连接前跳过。不能把“本轮进程正常退出”解释成“所有任务都已完成”。
 
-命令行还保留两条独立路径。`scripts/run_daily.py` 直接创建 `Daily` 和浏览器，预览也会连接网页。`scripts/auto.mjs` 调度 `scripts/raid_round.py`，`GuardedRules` 以 `dispatch.pending` 文件保护出征。桌面走 [runner.DesktopRules](../../packages/core/runner.py) 的 SQLite 表 `report_pending`。两类记录各有归属，Agent 不应代为清除或在失败后改走另一入口重试。
+命令行还保留两条独立路径。`scripts/run_daily.py` 直接创建 `Daily` 和浏览器，预览也会连接网页。`scripts/auto.mjs` 调度 `scripts/raid_round.py`，`GuardedRules` 以 `dispatch.pending` 文件保护出征。桌面走 [runner.DesktopRules](../../packages/core/game_packs/sgbh/execution/runner.py) 的 SQLite 表 `report_pending`。两类记录各有归属，Agent 不应代为清除或在失败后改走另一入口重试。
 
 ## 2. 从实际画布到一次点击
 
@@ -37,11 +37,11 @@
 | 现有入口 | 实际行为 | 设计约束 |
 |---|---|---|
 | `RotationPanel.preview`、主窗 `App.run(True)` | 前者连接、取图后退出，后者对普通计划只预览首组。主窗会先 `commit` 保存设置。网页取图本身可能调整显示密度、滚动条或门户浮件样式。 | 区分“不发游戏输入”和“完全离线”。严格离线只接收样例。观察器不要复用 GUI 的保存或连接动作。 |
-| `App.run(True, scan=True)`、`HeroPanel.scan` | 前者经 `runner.run_report`、`rogue.run_rogue` 调用 [quest.read_task](../../packages/core/quest.py) 的 `navigate=False` 分支，仍可开关面板、切页和滚动。后者启动独立 worker，经 `hero_walk.scan_account(force=True)` 进入列表和详情。 | “不领奖、不消耗”仍可能有界面输入。两者都不能直接作为零输入观察器。 |
-| `TaskExecutor._execute_plan` 的 `before_step` | 调用前可能已运行 `extra_tasks.prepare_start` 和自动武将扫描。[StartupPrompts.capture](../../packages/core/startup_prompts.py) 会对已知提示双帧核实后操作。 | 回调适合记录分组，不能充当全程总开关。独立观察模式应在调用执行器前分流。 |
-| [Daily.frame](../../packages/core/daily.py)、`rogue.run_rogue` 内的 `report_frame` | 正式模式下可由 `PromotionGuard.clear`、`MutualHelp.check` 处理推广、互助或免费按钮，奏报还可能退商城。 | 从设备层单独提供只有取图方法的对象。保留原 `GameDevice` 与老调用者，不向模型传递有 `request`、`click` 或 `tap` 的对象。 |
+| `App.run(True, scan=True)`、`HeroPanel.scan` | 前者经 `runner.run_report`、`rogue.run_rogue` 调用 [quest.read_task](../../packages/core/game_packs/sgbh/tasks/report/quest.py) 的 `navigate=False` 分支，仍可开关面板、切页和滚动。后者启动独立 worker，经 `hero_walk.scan_account(force=True)` 进入列表和详情。 | “不领奖、不消耗”仍可能有界面输入。两者都不能直接作为零输入观察器。 |
+| `TaskExecutor._execute_plan` 的 `before_step` | 调用前可能已运行 `extra_tasks.prepare_start` 和自动武将扫描。[StartupPrompts.capture](../../packages/core/game_packs/sgbh/navigation/startup_prompts.py) 会对已知提示双帧核实后操作。 | 回调适合记录分组，不能充当全程总开关。独立观察模式应在调用执行器前分流。 |
+| [Daily.frame](../../packages/core/game_packs/sgbh/tasks/daily/daily.py)、`rogue.run_rogue` 内的 `report_frame` | 正式模式下可由 `PromotionGuard.clear`、`MutualHelp.check` 处理推广、互助或免费按钮，奏报还可能退商城。 | 从设备层单独提供只有取图方法的对象。保留原 `GameDevice` 与老调用者，不向模型传递有 `request`、`click` 或 `tap` 的对象。 |
 
-**恢复边界。** [web_ready.wait_ready](../../packages/core/web_ready.py) 使用 120 秒等待窗口，后台页崩溃可重建一次并重置窗口。显式允许时仅处理经核对的网络重试提示。`TaskExecutor.restore_map` 可尝试已知返回路径、刷新及入场提示，刷新后持续截图超时会等到停止或恢复。`account_pool.turn` 超时时发送 `T` 并关闭输入，随后等待子进程退出，属于协作中断。新路径需设置跨重建的总截止时间和重规划上限。未知高风险场景应直接上报、暂停并保留未决记录，禁止自动刷新、关闭或重新提交。轮转 worker 退出会关闭浏览器，应给人工接管另设暂停和恢复交互，明确重新打开后先核对现场。
+**恢复边界。** [web_ready.wait_ready](../../packages/core/game_packs/sgbh/navigation/web_ready.py) 使用 120 秒等待窗口，后台页崩溃可重建一次并重置窗口。显式允许时仅处理经核对的网络重试提示。`TaskExecutor.restore_map` 可尝试已知返回路径、刷新及入场提示，刷新后持续截图超时会等到停止或恢复。`account_pool.turn` 超时时发送 `T` 并关闭输入，随后等待子进程退出，属于协作中断。新路径需设置跨重建的总截止时间和重规划上限。未知高风险场景应直接上报、暂停并保留未决记录，禁止自动刷新、关闭或重新提交。轮转 worker 退出会关闭浏览器，应给人工接管另设暂停和恢复交互，明确重新打开后先核对现场。
 
 ## 4. 后续改动和验证落点
 

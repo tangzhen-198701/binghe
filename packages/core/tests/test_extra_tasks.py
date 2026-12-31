@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from extra_tasks import _claim, alliance_carts, run_treasure, treasure_entry
-from quest import reference
+from game_packs.sgbh.tasks.treasure.extra_tasks import _claim, alliance_carts, run_treasure, treasure_entry
+from game_packs.sgbh.tasks.report.quest import reference
 from test_beacon import canvas
 from test_caravan import Replay, road
 
@@ -19,7 +19,7 @@ class ExtraTasks(unittest.TestCase):
         self.tab[400:430,325:423] = (10,190,70)
         self.lines = [("寻宝",230,28),("个人宝藏",130,92),("盟友宝藏",340,92),
                       ("个人宝藏已完成",120,415),("领取",374,415)]
-        self.enterContext(patch("extra_tasks.wait_ready",side_effect=lambda b,frame,*a,**kw:frame()))
+        self.enterContext(patch("game_packs.sgbh.tasks.treasure.extra_tasks.wait_ready",side_effect=lambda b,frame,*a,**kw:frame()))
 
     def replay(self,*frames):
         d = Replay(self.folder,*frames)
@@ -68,7 +68,7 @@ class ExtraTasks(unittest.TestCase):
         self.assertEqual(d.taps,[(375,738)])
 
     def test_cart_without_verified_wagon_reports_only_visible_status(self):
-        import alliance_board
+        from game_packs.sgbh.tasks.alliance import alliance_board
         im = road()
         im[724:751,330:408] = 240
         for status in ("已报名","车位已满","未知"):
@@ -81,7 +81,7 @@ class ExtraTasks(unittest.TestCase):
             self.assertIn(status if status != "未知" else "未核实可报名",str(d.log.call_args_list))
 
     def test_alliance_refresh_screen_is_not_a_signup_or_claim(self):
-        import alliance_board
+        from game_packs.sgbh.tasks.alliance import alliance_board
         im = road()
         im[724:751,330:408] = 240
         lines = [("同盟商队",375,738),("同盟商队",238,23),("后刷新商队",138,620)]
@@ -118,7 +118,7 @@ class ExtraTasks(unittest.TestCase):
                     return "乺禾配0" if scale == 3 else "暂未配置"
                 return ""
             d.reader.read.side_effect = read
-            with patch("alliance_board.board") as board:
+            with patch("game_packs.sgbh.tasks.alliance.alliance_board.board") as board:
                 alliance_carts(d)
                 board.assert_not_called()
             self.assertEqual(d.taps,[(375,738)])
@@ -146,7 +146,7 @@ class ExtraTasks(unittest.TestCase):
         self.assertTrue(d.has_pending("同盟商队领取"))
 
     def test_gift_inventory_only_magnifies_blank_reads(self):
-        from alliance_board import single_gift
+        from game_packs.sgbh.tasks.alliance.alliance_board import single_gift
         from unittest.mock import Mock
         gift = np.zeros_like(road())
         gift[445:459,403:406] = 255
@@ -162,8 +162,8 @@ class ExtraTasks(unittest.TestCase):
             self.assertEqual(single_gift(reader,gift,[],655),valid)
 
     def test_alliance_cargo_scroll_gift_and_manual_followup(self):
-        from alliance_board import board, dialog, KIND
-        from daily import ManualDecision
+        from game_packs.sgbh.tasks.alliance.alliance_board import board, dialog, KIND
+        from game_packs.sgbh.tasks.daily.daily import ManualDecision
         im = road()
         im[724:751,330:408] = 240
         for y in (390,522):
@@ -206,7 +206,7 @@ class ExtraTasks(unittest.TestCase):
             self.assertIsNone(dialog(d.reader,gift))
 
     def test_alliance_first_after_full_scan_and_success(self):
-        from alliance_board import board, KIND
+        from game_packs.sgbh.tasks.alliance.alliance_board import board, KIND
         im = road()
         im[724:751,330:408] = 240
         lines = [("同盟商队",375,738)]
@@ -214,9 +214,9 @@ class ExtraTasks(unittest.TestCase):
         self.addCleanup(d.db.close)
         d.frame()
         d.reader.labels.return_value = lines+[("报名成功",238,340)]
-        with patch("alliance_board.wagons",return_value=[(238,390),(238,522)]), \
-                patch("alliance_board.inspect_row",return_value=False) as inspect, \
-                patch("alliance_board.dialog",return_value=("送出礼物",(344,656))):
+        with patch("game_packs.sgbh.tasks.alliance.alliance_board.wagons",return_value=[(238,390),(238,522)]), \
+                patch("game_packs.sgbh.tasks.alliance.alliance_board.inspect_row",return_value=False) as inspect, \
+                patch("game_packs.sgbh.tasks.alliance.alliance_board.dialog",return_value=("送出礼物",(344,656))):
             board(d,lines)
         self.assertEqual(inspect.call_count,2)
         self.assertEqual(d.taps,[(238,390),(344,656)])
@@ -224,10 +224,10 @@ class ExtraTasks(unittest.TestCase):
         self.assertFalse(d.has_pending(KIND))
 
     def test_alliance_boarding(self):
-        from alliance_board import KIND, wagon
-        from caravan import back
+        from game_packs.sgbh.tasks.alliance.alliance_board import KIND, wagon
+        from game_packs.sgbh.tasks.caravan.caravan import back
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         im = road()
         im[:50,:238] = 0  # Only the common 商队 suffix remains.
         im[724:751,330:408] = 240
@@ -244,7 +244,7 @@ class ExtraTasks(unittest.TestCase):
         popup[470:520,66:202] = (30,50,220)
         popup[470:520,274:410] = (220,160,40)
         lines = [("同盟商队",238,24),("同盟商队",75,74),("同盟商队",373,737),("7/5",445,345)]
-        from alliance_board import dialog
+        from game_packs.sgbh.tasks.alliance.alliance_board import dialog
         from unittest.mock import Mock
         switch = np.zeros_like(im)
         switch[470:520,24:160] = (30,50,220)
@@ -261,7 +261,7 @@ class ExtraTasks(unittest.TestCase):
                 (True,"赠礼上车","赠礼上车","上车成功",134),
                 (True,"赠礼上车","赠礼乘车","",134)):
             with self.subTest(body=body,label=label), TemporaryDirectory() as folder, \
-                    patch("alliance_board.choose_wagon", return_value=(238,390)), \
+                    patch("game_packs.sgbh.tasks.alliance.alliance_board.choose_wagon", return_value=(238,390)), \
                     rule_session(replace(current_rules(),alliance_cart_board=enabled)):
                 done = im.copy()
                 d = Replay(Path(folder), *([im]*6),popup,popup,done)

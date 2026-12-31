@@ -4,12 +4,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from beacon_aid import aid_buttons, aid_target
+from game_packs.sgbh.tasks.beacon.beacon_aid import aid_buttons, aid_target
 
 
 class BeaconAidTests(unittest.TestCase):
     def setUp(self):
-        path = Path(__file__).resolve().parents[1] / "beacon_assets" / "aid_buttons.png"
+        path = Path(__file__).resolve().parents[1] / "game_packs/sgbh/assets" / "aid_buttons.png"
         self.pair = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
 
     def frame(self, scale=1, x=80, y=290):

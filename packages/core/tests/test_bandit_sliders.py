@@ -5,9 +5,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import bandit_formation as fight
-from gameplay import load_rules, rule_session
-from quest import ReportRetry
+from game_packs.sgbh.tasks.world import bandit_formation as fight
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session
+from game_packs.sgbh.tasks.report.quest import ReportRetry
 
 
 class Formation(TestCase):

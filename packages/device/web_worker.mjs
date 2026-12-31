@@ -4,7 +4,9 @@ import { launchDedicated, launchOptions, measure } from './web_launch.mjs'
 import { createInterface } from 'node:readline'
 import { GameCapture, viewport, canvasPixels, loginFrame, liveView, setRenderDensity } from './web_capture.mjs'
 
-const url = 'https://www.wanyiwan.top/game/sgbhsd'
+import { area, url, cityRoute, isScroll, scrollRoute } from './sgbh_adapter/web.mjs'
+export { validQuantityDrag } from './sgbh_adapter/web.mjs'
+
 const capture = new GameCapture()
 let context, page, automated, openedAt, displaySession
 let headlessSession
@@ -176,12 +178,6 @@ async function connect(mode) {
   }
 }
 
-export function validQuantityDrag(x,y,end) {
-  if (![x,y].every(Number.isInteger) || !Number.isFinite(end) || y < 330 || y > 640) return false
-  if (x === 117) return Number.isInteger(end) && end >= 117 && end <= 261
-  return x >= 162 && x <= 393 && end >= 162 && end <= 393 && y <= 613
-}
-
 export async function handle({ command, mode, path, x, y, direction }) {
   if (command === 'connect' || command === 'mode') return connect(mode)
   if (!page) throw Error('网页未连接，请重新连接')
@@ -228,28 +224,17 @@ export async function handle({ command, mode, path, x, y, direction }) {
     await activePage.reload({waitUntil:'commit', timeout:12000})
     return true
   }
-  const drawer = command === 'scrollTown'
-  const treasure = command === 'scrollTreasure'
-  const troops = command === 'scrollTraining'
   if ((command === 'cityView' || command === 'quantityDrag') && automated) {
     if (!capture.ready) throw Error('尚未获取当前画质的有效画面，已拦截操作')
     const box = await gameBox()
-    const routes = {left:[317,420,113,420],right:[113,420,317,420],
-                    up:[233,568,233,273],down:[233,273,233,568]}
-    if (command === 'quantityDrag') {
-      if (!validQuantityDrag(x,y,direction))
-        throw Error('数量滑块超出操作范围')
-      routes.quantity = [x,y,direction,y]
-      direction = 'quantity'
-    }
-    if (!['out','in',...Object.keys(routes)].includes(direction)) throw Error('未知的城内移动方向')
+    const {direction: move, route} = cityRoute(command, x, y, direction)
     if (activePage !== page || crashed) throw Error('页面已切换')
-    const point = (x,y)=>capture.inputPoint(box,484+x,182+y)
-    if (direction === 'out' || direction === 'in') {
+    const point = (x,y)=>capture.inputPoint(box,area.left+x,area.top+y)
+    if (move === 'out' || move === 'in') {
       await activePage.mouse.move(...point(237,420))
-      await activePage.mouse.wheel(0,direction === 'out' ? 480 : -480)
+      await activePage.mouse.wheel(0,move === 'out' ? 480 : -480)
     } else {
-      const [x,y,u,v] = routes[direction]
+      const [x,y,u,v] = route
       await activePage.mouse.move(...point(x,y))
       await activePage.mouse.down()
       try {
@@ -262,36 +247,19 @@ export async function handle({ command, mode, path, x, y, direction }) {
     }
     return true
   }
-  const dailyDown = command === 'scrollDaily' && direction === 'down'
-  const formation = command === 'scrollFormation'
-  const scroll = formation || drawer || treasure || troops || ['scrollDaily','scrollQuest','scrollSearch'].includes(command)
+  const scroll = isScroll(command)
   if (automated && (command === 'click' || scroll) && !capture.ready)
     throw Error('尚未获取当前画质的有效画面，已拦截操作')
   if (scroll && automated) {
     const box = await gameBox()
-    const quest = command === 'scrollQuest'
-    const tabs = command === 'scrollSearch' || troops
-    if (tabs && direction !== undefined && !['left','right'].includes(direction)) throw Error('未知的搜索栏滚动方向')
-    const slideLeft = tabs && direction === 'left'
-    if ((drawer || treasure || (formation && direction !== undefined)) && !['up','down'].includes(direction)) throw Error('未知的列表滚动方向')
-    // Drag through the middle of the drawer, away from its right-hand action buttons.
-    const steps = drawer || treasure ? 16 : tabs ? 12 : quest ? 8 : 28
-    const [left,top] = formation ? capture.inputPoint(box,484+64,182+(direction === 'down' ? 385 : 590)) : troops
-      ? capture.inputPoint(box, 484 + (slideLeft ? 389 : 87), 182 + 414)
-      : treasure
-      ? capture.inputPoint(box, 484 + 118, 182 + (direction === 'down' ? 690 : 390))
-      : drawer
-      ? capture.inputPoint(box, 484 + 110, 182 + (direction === 'down' ? 525 : 290))
-      : capture.inputPoint(box, tabs ? (slideLeft ? 895 : 590) : 722, tabs ? 926 : 182 + 846 * (quest ? .75 : dailyDown ? .32 : .72))
-    const travel = formation ? (direction === 'down' ? -205 : 205)/846 : treasure ? (direction === 'down' ? 300 : -300) / 846
-      : drawer ? (direction === 'down' ? 235 : -235) / 846
-      : tabs ? 0 : steps * (quest ? .041 : dailyDown ? -.014 : .014)
+    const {left, top, steps, travel, horizontal} = scrollRoute(command, direction,
+      (x,y) => capture.inputPoint(box,x,y))
     if (activePage !== page || crashed) throw Error("页面已切换")
     await activePage.mouse.move(left, top)
     await activePage.mouse.down()
     try {
       for(let i=1;i<=steps;i++){
-        const dx = tabs ? box.width * (slideLeft ? -1 : 1) * (troops ? .37 : .64) * i / steps : 0
+        const dx = box.width * horizontal * i / steps
         const dy = box.height * travel * i / steps
         await activePage.mouse.move(left + dx, top - dy)
         await new Promise(resolve=>setTimeout(resolve,32))

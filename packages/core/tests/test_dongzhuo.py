@@ -4,9 +4,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from daily import Daily, run
-from dongzhuo import run_dongzhuo
-from gameplay import load_rules, rule_session
+from game_packs.sgbh.tasks.daily.daily import Daily, run
+from game_packs.sgbh.tasks.events.dongzhuo import run_dongzhuo
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session
 from test_beacon import canvas
 
 
@@ -34,9 +34,9 @@ class DongTests(unittest.TestCase):
         d.frame = lambda delay=0: d.last
         d.tap = self.tap
         d.reader.read.side_effect = self.read
-        self.enterContext(patch("dongzhuo.daily_point", return_value=(30, 455)))
-        self.enterContext(patch("dongzhuo.queue_offer_close", return_value=None))
-        self.full = self.enterContext(patch("dongzhuo.full_queue_on_map", return_value=False))
+        self.enterContext(patch("game_packs.sgbh.tasks.events.dongzhuo.daily_point", return_value=(30, 455)))
+        self.enterContext(patch("game_packs.sgbh.tasks.events.dongzhuo.queue_offer_close", return_value=None))
+        self.full = self.enterContext(patch("game_packs.sgbh.tasks.events.dongzhuo.full_queue_on_map", return_value=False))
 
     def show(self, page):
         self.page = page
@@ -78,7 +78,7 @@ class DongTests(unittest.TestCase):
             if (x,y) == (237,814):
                 self.show("notice")
         self.d.tap = tap
-        with patch("dongzhuo.record_close",side_effect=lambda r,im:(441,286) if self.page=="notice" else None):
+        with patch("game_packs.sgbh.tasks.events.dongzhuo.record_close",side_effect=lambda r,im:(441,286) if self.page=="notice" else None):
             run_dongzhuo(self.d)
         self.assertEqual(self.sent,[1])
         self.assertEqual(self.d.db.execute("SELECT departed,confirmed FROM dong_marches").fetchone(),(1,1))
@@ -117,7 +117,7 @@ class DongTests(unittest.TestCase):
             return self.tap(x, y, *args)
         self.screens["offer"] = canvas()
         self.d.tap = tap
-        with patch("dongzhuo.queue_offer_close", side_effect=lambda r, im:
+        with patch("game_packs.sgbh.tasks.events.dongzhuo.queue_offer_close", side_effect=lambda r, im:
                    (440, 250) if self.page == "offer" else None):
             run_dongzhuo(self.d)
         self.assertEqual(self.clicks.count((440, 250)), 1)
@@ -155,7 +155,7 @@ class DongTests(unittest.TestCase):
         self.assertEqual(self.clicks, [])
 
     def test_return_to_top_when_menu_was_scrolled(self):
-        from dongzhuo import _card
+        from game_packs.sgbh.tasks.events.dongzhuo import _card
         self.d.last = canvas()
         self.d.reader.labels.return_value = []
         self.d.browser.request.side_effect = lambda *args, **kw: self.show("menu")
@@ -163,14 +163,14 @@ class DongTests(unittest.TestCase):
         self.d.browser.request.assert_called_once_with("scrollDaily", direction="down")
 
     def test_retry_if_card_finishes_moving_after_queue_check(self):
-        from dongzhuo import _card
+        from game_packs.sgbh.tasks.events.dongzhuo import _card
         self.d.reader.read.side_effect = lambda *args:"讨伐董卓进度:2/5"
-        with patch("dongzhuo._visible_title",side_effect=[(97,202),(97,240),(97,241)]):
+        with patch("game_packs.sgbh.tasks.events.dongzhuo._visible_title",side_effect=[(97,202),(97,240),(97,241)]):
             self.assertEqual(_card(self.d),((97,280),2))
         self.assertFalse(self.clicks)
 
     def test_changed_art_requires_stable_title_and_progress(self):
-        from dongzhuo import _card
+        from game_packs.sgbh.tasks.events.dongzhuo import _card
         self.d.last = canvas()
         self.done = 4
         self.d.reader.labels.return_value = [("群雄讨董",97,202)]
@@ -201,7 +201,7 @@ class DongTests(unittest.TestCase):
         self.assertEqual(self.clicks.count((64, 805)), 2)
 
     def test_history_record_is_specific_to_dong(self):
-        from dongzhuo import _damage_record
+        from game_packs.sgbh.tasks.events.dongzhuo import _damage_record
         d = Mock(last=canvas(("allytask_cross",440,275)))
         d.reader.read.side_effect = ["历史新纪录","对董卓造成10万伤害","确定"]
         self.assertTrue(_damage_record(d))
@@ -232,8 +232,8 @@ class DongTests(unittest.TestCase):
         d.home.return_value = d.in_city.return_value = False
         d.menu.return_value = True
         d.scan.return_value = {}
-        with patch("web_ready.wait_ready"), patch("home_actions.daily_entry"), \
-                patch("daily.daily_targets", return_value=({}, [])), patch("dongzhuo.run_dongzhuo") as event:
+        with patch("game_packs.sgbh.navigation.web_ready.wait_ready"), patch("game_packs.sgbh.navigation.home_actions.daily_entry"), \
+                patch("game_packs.sgbh.tasks.daily.daily.daily_targets", return_value=({}, [])), patch("game_packs.sgbh.tasks.events.dongzhuo.run_dongzhuo") as event:
             run(d, True, ("农舍",), dongzhuo=True)
             run(d, False, ("农舍",))
             run(d, False, ("演武场",), dongzhuo=True)

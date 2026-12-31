@@ -10,7 +10,7 @@
 
 | 本地来源 | 图像数 | 组内不同文件内容数 | 现状与用途 |
 |---|---:|---:|---|
-| `packages/core/beacon_assets/*.png` | 245 | 245 | Git 索引 220 张。宽 17–476、高 12–101 像素。用于模板检索、预标候选，单个图标缺少页面和完整控件边界 |
+| `packages/core/game_packs/sgbh/assets/*.png` | 245 | 245 | Git 索引 220 张。宽 17–476、高 12–101 像素。用于模板检索、预标候选，单个图标缺少页面和完整控件边界 |
 | `docs/05-战斗与武将/equipment/*.png` | 7 | 7 | 装备和兵种图例。可核对类别，来源与许可另审 |
 | `profiles/*.png` | 84 | 83 | 19 张 476×846，2 张 1920×1032，其余为局部样本。整窗默认排除 |
 | `profiles/daily/*.png` | 71 | 69 | 数字文件名，均为 476×846。可用来定位旧规则的参考区域，编号没有统一场景语义 |
@@ -50,11 +50,11 @@
 |---|---|---|
 | [GameFrame.__new__](../../packages/device/browser_connection.py) | 标准 BGR 定位图 476×846，另有 `native`、`source_pixels` 与元数据 | 在整帧边界取授权副本，切片后不保证携带元数据。帧序号是进程内计数，665 条记录只有 423 个不同的 `frame_id`，加运行和采集会话 ID |
 | [Vision.preflight/load/has](../../packages/device/device.py)、`Daily.hit`、`quest.game_sample/reference/match_icon`、`visual_controls.match` | 参考图、限定搜索区、匹配中心或匹配分数 | 提供类别建议、来源和实际匹配尺度。搜索区域与匹配边框分开，匹配分数不作点击授权 |
-| [daily.Reader.recognize/labels/read](../../packages/core/daily.py) | `labels` 返回归一化文本和中心点，`read` 读指定区域 | 在 `recognize` 内转换前截取获准的行框或词框，保留缩放关系。无置信度则记空，中心点不能直接当文本框 |
-| [frame_diagnostics.failure/prune](../../packages/core/frame_diagnostics.py) | 失败现场、原因、采样历史、清晰度与亮度。开发配置启用后按自身文件名清理，写入时限 7 天及 1 GiB | 该保存器会写原始游戏区域。截去浏览器边框仍可能保留聊天或账号。训练权限独立，避免直接监听目录或依赖被轮换的原始路径 |
-| [Daily.record/confirm/has_pending](../../packages/core/daily.py)、`sampling.submit_once` | 部分动作有操作前意图和后续确认。三份 `daily/history.db` 合计 670 行 `actions`，630 confirmed、35 pending、3 closed、1 cancelled、1 submitted | `actions(day,kind,qty,state)` 缺统一时间、帧和任务实例 ID。只做分布、异常和复查统计。对同库 `donation_checks.entry` 等有明确关系的记录才做关联，避免跨库拼 rowid |
+| [daily.Reader.recognize/labels/read](../../packages/core/game_packs/sgbh/tasks/daily/daily.py) | `labels` 返回归一化文本和中心点，`read` 读指定区域 | 在 `recognize` 内转换前截取获准的行框或词框，保留缩放关系。无置信度则记空，中心点不能直接当文本框 |
+| [frame_diagnostics.failure/prune](../../packages/core/infrastructure/frame_diagnostics.py) | 失败现场、原因、采样历史、清晰度与亮度。开发配置启用后按自身文件名清理，写入时限 7 天及 1 GiB | 该保存器会写原始游戏区域。截去浏览器边框仍可能保留聊天或账号。训练权限独立，避免直接监听目录或依赖被轮换的原始路径 |
+| [Daily.record/confirm/has_pending](../../packages/core/game_packs/sgbh/tasks/daily/daily.py)、`sampling.submit_once` | 部分动作有操作前意图和后续确认。三份 `daily/history.db` 合计 670 行 `actions`，630 confirmed、35 pending、3 closed、1 cancelled、1 submitted | `actions(day,kind,qty,state)` 缺统一时间、帧和任务实例 ID。只做分布、异常和复查统计。对同库 `donation_checks.entry` 等有明确关系的记录才做关联，避免跨库拼 rowid |
 | `engine.Rules.reserve`、`runner.DesktopRules.track_report`、`building_memory.remember`、`poll_clock.run_check` | 三份 `runs.db` 共 103 行 `runs`，另有待核验、队列等表。三份 `buildings.db` 共 8 行 `observations` | 预算占位、最近等级、检查开始时间各有用途。训练只能消费去标识的验证摘要，严禁让回放读写实际账号状态 |
-| [RoundEvents.capture、Round.record/rows](../../packages/core/round_audit.py)、`apps/desktop/account_logs.turn_log`、`apps/desktop/devtools/round_file.write_report` | 按文本、分组及日志证据归纳。工作树 `logs/` 下有 452 个 `.log` 和 22 个 HTML，另有桌面外部导出机制 | 复盘明细用于筛选异常类型。避免把“已提交”“开工”“本轮结束”解释为任务达标，禁止直接向模型投喂含账号、路径及 OCR 原文的日志 |
+| [RoundEvents.capture、Round.record/rows](../../packages/core/game_packs/sgbh/execution/round_audit.py)、`apps/desktop/account_logs.turn_log`、`apps/desktop/devtools/round_file.write_report` | 按文本、分组及日志证据归纳。工作树 `logs/` 下有 452 个 `.log` 和 22 个 HTML，另有桌面外部导出机制 | 复盘明细用于筛选异常类型。避免把“已提交”“开工”“本轮结束”解释为任务达标，禁止直接向模型投喂含账号、路径及 OCR 原文的日志 |
 
 本机库统计仅汇总 `profiles/` 及 `profiles/accounts/<key>/` 下对应的三个文件名。分组计数未尝试跨库判断是否为同一次操作。另需审查 `alliance_board.hold_result` 写的 `alliance-gifts/*.png` 和 `*.txt`，以及 `arena_goals.portrait` 等图像字段。它们不受通用诊断目录的清理逻辑覆盖。
 
@@ -95,7 +95,7 @@
 
 ### MVP 标注清单
 
-首批用自建模拟界面，按以下顺序给一条完整交互编号。沿用 [startup_prompts.notice](../../packages/core/startup_prompts.py) 与 [town_queue.scan_town_queues](../../packages/core/town_queue.py) 的判读信号。提前定义失败例的期望动作，专门测试模型有把握但规则拒绝的情况。
+首批用自建模拟界面，按以下顺序给一条完整交互编号。沿用 [startup_prompts.notice](../../packages/core/game_packs/sgbh/navigation/startup_prompts.py) 与 [town_queue.scan_town_queues](../../packages/core/game_packs/sgbh/navigation/town_queue.py) 的判读信号。提前定义失败例的期望动作，专门测试模型有把握但规则拒绝的情况。
 
 | 步骤 | 必标证据 | 必测反例 |
 |---|---|---|

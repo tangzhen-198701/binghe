@@ -2,10 +2,10 @@ import unittest
 from unittest.mock import Mock,patch
 import numpy as np
 
-import hero_training
-import star_upgrade
-import poll_campaign
-from quest import game_sample
+from game_packs.sgbh.tasks.hero import hero_training
+from game_packs.sgbh.tasks.hero import star_upgrade
+from game_packs.sgbh.tasks.events import poll_campaign
+from game_packs.sgbh.tasks.report.quest import game_sample
 from test_star_upgrade import popup
 
 
@@ -41,7 +41,7 @@ class EveningAccounts(unittest.TestCase):
                 self.assertEqual(poll_campaign.read_formation(Mock(),Mock(),False),expected)
 
     def test_archer_name_ignores_only_plaque_edge_noise(self):
-        import troop_training as troop
+        from game_packs.sgbh.tasks.city import troop_training as troop
         reader = Mock()
         reader.read.side_effect = lambda im,b,s:{197:"、`·弓兵营",135:"详情",194:"升级"}.get(b[0],"")
         with patch.object(troop,"locate",side_effect=lambda im,k,*a:(318,481) if k=="training_radial" else None):
@@ -50,7 +50,7 @@ class EveningAccounts(unittest.TestCase):
             self.assertIsNone(troop.training_menu(reader,im,"步兵营"))
 
     def test_settled_scroll_returns_latest_frame_for_title_check(self):
-        import quest
+        from game_packs.sgbh.tasks.report import quest
         from test_account_a_afternoon import NumberedFrame
         stop = Mock()
         stop.wait.return_value = False

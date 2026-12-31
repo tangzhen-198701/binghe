@@ -4,12 +4,12 @@ from threading import Event
 
 import numpy as np
 
-import alliance_daily
-import hero_training as hero
-import map_controls
-import quest
-import troop_training
-from main_task import MainTask
+from game_packs.sgbh.tasks.alliance import alliance_daily
+from game_packs.sgbh.tasks.hero import hero_training as hero
+from game_packs.sgbh.vision import map_controls
+from game_packs.sgbh.tasks.report import quest
+from game_packs.sgbh.tasks.city import troop_training
+from game_packs.sgbh.tasks.report.main_task import MainTask
 
 
 class AccountScreens(unittest.TestCase):
@@ -57,10 +57,10 @@ class AccountScreens(unittest.TestCase):
         tap.assert_called_once_with(238,705,2)
 
     def test_guided_arrow_wins_over_false_match_on_details(self):
-        import report_build
+        from game_packs.sgbh.tasks.report import report_build
         self.reader.read.side_effect = lambda im,box,s: "详情" if box[1] == 491 else "21都督府"
         with patch.object(report_build,"locate",side_effect=lambda im,key,*a: (155,478) if key=="poll_upgrade" else None), patch.object(
-                report_build,"match_icon",return_value=(143,223)), patch("task_guides.near_target",side_effect=lambda im,p,r:p==(237,513)):
+                report_build,"match_icon",return_value=(143,223)), patch("game_packs.sgbh.vision.task_guides.near_target",side_effect=lambda im,p,r:p==(237,513)):
             self.assertEqual(report_build.menu(self.reader,self.im,"都督府等级达到22级"),("升级","都督府",(237,513)))
             self.assertIsNone(report_build.menu(self.reader,self.im,"仓库等级达到22级"))
 
@@ -75,12 +75,12 @@ class AccountScreens(unittest.TestCase):
             tech.assert_not_called()
 
     def test_production_detail_requires_all_labels_before_backdrop(self):
-        from return_path import escape
+        from game_packs.sgbh.navigation.return_path import escape
         self.reader.labels.return_value = []
         words = {(0,330,176,38):"铁矿等级6",(80,381,90,31):"耗时",
                  (309,381,90,31):"产出",(192,632,94,48):"升级"}
         self.reader.read.side_effect = lambda im,box,*args: words.get(box,"")
-        with patch("main_task.building_icon",side_effect=lambda im,key:(411,355) if key=="arrow" else None):
+        with patch("game_packs.sgbh.tasks.report.main_task.building_icon",side_effect=lambda im,key:(411,355) if key=="arrow" else None):
             self.assertEqual(escape(self.reader,self.im),("建筑进度详情",(238,314)))
             del words[309,381,90,31]
             self.assertIsNone(escape(self.reader,self.im))

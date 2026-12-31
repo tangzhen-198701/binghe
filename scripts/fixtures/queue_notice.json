@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "stages": [
+    {"overlay": "notice", "captures": 2, "expect": "notice.close"},
+    {"captures": 2, "expect": "drawer.open"},
+    {"drawer": true, "count": [2, 3], "captures": 4, "expect": "drawer.close"},
+    {"captures": 2}
+  ]
+}

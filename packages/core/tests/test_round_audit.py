@@ -2,11 +2,17 @@ import unittest
 from queue import Queue
 from unittest.mock import Mock
 
-from gameplay import current_rules
-from round_audit import RoundEvents, verdict
+from game_packs.sgbh.policies.gameplay import current_rules
+from game_packs.sgbh.execution.round_audit import RoundEvents, verdict
 
 
 class AuditTests(unittest.TestCase):
+    def test_submission_does_not_prove_bandit_victory(self):
+        for line in ("流寇 · 已出征，等待队伍返回后核实任务进度",
+                     "流寇 · 已提交出征，后续按当前任务进度和空闲队列继续"):
+            self.assertEqual(verdict([line])[0], "已尝试，未确认")
+        self.assertEqual(verdict(["流寇 · 已出征，结果不明"])[0], "待核实")
+
     def test_incidental_handshake_is_not_a_hero_action(self):
         sink = RoundEvents(Queue())
         with sink.capture("普通",[("每日任务",("每日必做",))],current_rules()) as report:
@@ -17,6 +23,7 @@ class AuditTests(unittest.TestCase):
             sink.put("升级 · 培养顺序 未启用，保留资源")
         state,reason = next((s,r) for g,n,s,r in report.rows() if n=="武将")
         self.assertEqual(state,"未尝试")
+        self.assertIn(("每日任务", "武将", "not_run", reason), list(report.outcomes()))
         self.assertNotIn("握手",reason)
         self.assertIn("保留资源",reason)
 
@@ -71,7 +78,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(len(report.raw),3)
 
     def test_new_day_interrupts_poll_without_hiding_pending_results(self):
-        from daily import NewDay
+        from game_packs.sgbh.tasks.daily.daily import NewDay
         sink = RoundEvents(Queue())
         with self.assertRaises(NewDay), sink.capture("轮询",(),current_rules(),
                 poll={"items":["七擒孟获"],"alliance":False}) as report:
@@ -84,7 +91,7 @@ class AuditTests(unittest.TestCase):
         self.assertIn("召唤待核实",rows["七擒孟获"][1])
 
     def test_beacon_verified_debits_survive_later_mission_failure(self):
-        from round_audit import Round
+        from game_packs.sgbh.execution.round_audit import Round
         report = Round("普通",[("烽火台",())],current_rules())
         report.enter("烽火台")
         for before in range(222,177,-5):
@@ -166,7 +173,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(verdict([sent,"我的商队 · 未确认品质",end])[0],"有成功也有异常")
 
     def test_campaign_policy_stop_is_not_a_failed_claim(self):
-        from poll_campaign import battle_start
+        from game_packs.sgbh.tasks.events.poll_campaign import battle_start
         for gap in (199999,200000,239000):
             lines = ["讨伐 · 已领取挂机宝箱"]
             start = battle_start(("40-1",2625000,2625000+gap,(334,806)),None,current_rules(),lines.append)

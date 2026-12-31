@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / path) for path in ("packages/core", "packages/device")]
 
 from browser_connection import GameFrame
-from daily import Reader
-from recruitment import RecruitmentPage, reward_exit
-from troop_training import bubble, busy_button, offer, selected_level, training_back_point
-from training_speed import panel, charge
-from return_path import escape
-from alliance_daily import recommended_node
-from hero_training import FIRST, detail_level, upgrade_offer
+from game_packs.sgbh.tasks.daily.daily import Reader
+from game_packs.sgbh.tasks.daily.recruitment import RecruitmentPage, reward_exit
+from game_packs.sgbh.tasks.city.troop_training import bubble, busy_button, offer, selected_level, training_back_point
+from game_packs.sgbh.tasks.city.training_speed import panel, charge
+from game_packs.sgbh.navigation.return_path import escape
+from game_packs.sgbh.tasks.alliance.alliance_daily import recommended_node
+from game_packs.sgbh.tasks.hero.hero_training import FIRST, detail_level, upgrade_offer
 
 
 def screenshot(directory, identifier, rectangle, top=0):

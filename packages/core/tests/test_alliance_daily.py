@@ -8,11 +8,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import alliance_daily as a
-from daily import Daily
-from gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.alliance import alliance_daily as a
+from game_packs.sgbh.tasks.daily.daily import Daily
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
 from test_beacon import canvas
-from quest import reference
+from game_packs.sgbh.tasks.report.quest import reference
 
 
 def screen(*icons):
@@ -305,12 +305,12 @@ class Alliance(unittest.TestCase):
         self.assertEqual(self.clicks, [(395, 671)]*3)
 
     def test_rally_skip_is_eight_hours_and_stop_overrides(self):
-        with patch("alliance_daily.time.time",return_value=1000) as clock:
+        with patch("game_packs.sgbh.tasks.alliance.alliance_daily.time.time",return_value=1000) as clock:
             self.assertTrue(a.rally_due(self.d, True))
-            with patch("alliance_daily.rally",return_value=None):
+            with patch("game_packs.sgbh.tasks.alliance.alliance_daily.rally",return_value=None):
                 a.sync_rally(self.d, True)
             self.assertTrue(a.rally_due(self.d, True))
-            with patch("alliance_daily.rally",return_value=True):
+            with patch("game_packs.sgbh.tasks.alliance.alliance_daily.rally",return_value=True):
                 a.sync_rally(self.d, True)
             clock.return_value = 1000+8*3600-1
             a.run_alliance(self.d, False, ["自动同盟战争"])

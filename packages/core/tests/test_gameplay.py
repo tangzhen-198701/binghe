@@ -5,12 +5,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from daily import run
-from daily_policy import can_fight
-from engine import Rules
-from gameplay import RULES_PATH, current_rules, load_rules, rule_session
-from main_task import allowed
-from quest import parse_quest
+from game_packs.sgbh.tasks.daily.daily import run
+from game_packs.sgbh.policies.daily_policy import can_fight
+from game_packs.sgbh.execution.engine import Rules
+from game_packs.sgbh.policies.gameplay import RULES_PATH, current_rules, load_rules, rule_session
+from game_packs.sgbh.tasks.report.main_task import allowed
+from game_packs.sgbh.tasks.report.quest import parse_quest
 
 
 class GameplayTests(unittest.TestCase):
@@ -160,7 +160,7 @@ class GameplayTests(unittest.TestCase):
     def setUp(self):
         self.data = json.loads(RULES_PATH.read_text(encoding="utf-8-sig"))
         self.path = Path(self.enterContext(TemporaryDirectory())) / "gameplay.json"
-        self.enterContext(patch("gameplay.RULES_PATH", self.path))
+        self.enterContext(patch("game_packs.sgbh.policies.gameplay.RULES_PATH", self.path))
 
     def write(self, **changes):
         self.path.write_text(json.dumps(self.data | changes), encoding="utf-8-sig")
@@ -199,7 +199,7 @@ class GameplayTests(unittest.TestCase):
                 self.write(bandit_shortage_probe_ms=ms)
 
     def test_recruit_completion_scope_and_switch(self):
-        from daily import Daily
+        from game_packs.sgbh.tasks.daily.daily import Daily
         from datetime import date, timedelta
         d = Daily.__new__(Daily)
         d.browser = Mock(recruit_complete_day=date.today())
@@ -239,7 +239,7 @@ class GameplayTests(unittest.TestCase):
                 self.write(beacon_stamina_items=bad)
 
     def test_poll_defaults_order_and_validation(self):
-        from gameplay import BUILDING_ORDER
+        from game_packs.sgbh.policies.gameplay import BUILDING_ORDER
         for k in ("poll_interval_seconds", "rally_recheck_hours", "building_order", "campaign_result_seconds"):
             self.data.pop(k)
         rules = self.write()
@@ -755,7 +755,7 @@ class GameplayTests(unittest.TestCase):
 
     def test_gather_respects_selection_gap_order_dispatch_budget_and_preview(self):
         # Only the desktop package depends on the browser worker.
-        self.enterContext(patch("web_ready.wait_ready"))
+        self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready"))
         daily = Mock(stop=None)
         daily.home.return_value = True
         daily.scan.return_value = {"每日任务": (330,False)}
@@ -774,7 +774,7 @@ class GameplayTests(unittest.TestCase):
                 self.assertEqual([c.args[0] for c in daily.gather.call_args_list], expected)
 
     def test_unavailable_wood_allows_iron_without_consuming_a_dispatch(self):
-        from daily import GatherUnavailable
+        from game_packs.sgbh.tasks.daily.daily import GatherUnavailable
         daily = Mock(stop=None)
         daily.browser.mode = "background"
         daily.home.return_value = True
@@ -783,13 +783,13 @@ class GameplayTests(unittest.TestCase):
         daily.daily_rows.return_value = ["采集100单位的木材0/100","采集50单位的铁0/50"]
         daily.count.return_value = 0
         daily.gather.side_effect = [GatherUnavailable("目标不明"),True]
-        with rule_session(self.write(gather_limit=1)), patch("web_ready.wait_ready"), patch("home_actions.daily_entry"):
+        with rule_session(self.write(gather_limit=1)), patch("game_packs.sgbh.navigation.web_ready.wait_ready"), patch("game_packs.sgbh.navigation.home_actions.daily_entry"):
             run(daily, False, ["伐木场","铁矿"])
         self.assertEqual([c.args[0] for c in daily.gather.call_args_list],["伐木场","铁矿"])
 
     def test_gather_rescans_after_wait_and_skips_the_now_completed_target(self):
         self.write(gather_limit=1)
-        self.enterContext(patch("web_ready.wait_ready"))
+        self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready"))
         daily = Mock(stop=None)
         daily.home.return_value = True
         daily.scan.return_value = {"每日任务": (330,False)}

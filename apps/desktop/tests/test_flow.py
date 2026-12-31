@@ -3,7 +3,7 @@ import threading
 import unittest
 
 from device import Vision, cv2, np
-from runner import Rules, cycle
+from game_packs.sgbh.execution.runner import Rules, cycle
 
 
 class Integration(unittest.TestCase):

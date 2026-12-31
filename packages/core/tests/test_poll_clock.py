@@ -6,13 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import healing
-import poll_clock
-import polling
-import resident_work
-from daily import Pause
-from gameplay import BUILDING_ORDER, HEAL_POLL, WORK_POLL, current_rules
-from round_audit import verdict
+from game_packs.sgbh.tasks.city import healing
+from game_packs.sgbh.execution import poll_clock
+from game_packs.sgbh.execution import polling
+from game_packs.sgbh.tasks.city import resident_work
+from game_packs.sgbh.tasks.daily.daily import Pause
+from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, HEAL_POLL, WORK_POLL, current_rules
+from game_packs.sgbh.execution.round_audit import verdict
 
 
 class PollClockTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class PollClockTests(unittest.TestCase):
         d = self.account("A")
         with patch.multiple(healing, open_hospital=lambda *_:True, queue_map=lambda *_:"城内"), \
                 patch.object(healing, "stable", side_effect=[("ready",10,(238,818)), None]), \
-                patch("frame_diagnostics.failure"):
+                patch("infrastructure.frame_diagnostics.failure"):
             d.has_pending.return_value = False
             self.poll(d, HEAL_POLL)
             self.poll(d, HEAL_POLL)

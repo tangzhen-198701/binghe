@@ -3,30 +3,30 @@ import sqlite3
 import unittest
 import numpy as np
 
-from beacon_missions import reconcile_pins
-from menghuo import event, launch, seconds
-from report_goals import parse_goal
-from return_path import restore_known
+from game_packs.sgbh.tasks.beacon.beacon_missions import reconcile_pins
+from game_packs.sgbh.tasks.events.menghuo import event, launch, seconds
+from game_packs.sgbh.tasks.report.report_goals import parse_goal
+from game_packs.sgbh.navigation.return_path import restore_known
 from test_troop_training import panel
 from test_beacon import board
 
 
 class Recovery(unittest.TestCase):
     def test_list_and_detail_can_share_the_same_back_arrow(self):
-        from return_path import escape
+        from game_packs.sgbh.navigation.return_path import escape
         im = np.zeros((846,476,3),np.uint8)
         reader = Mock()
         reader.labels.return_value = []
         reader.read.return_value = ""
-        with patch("hero_training.first_card",return_value=(64,145)), \
-                patch("hero_training.is_roster",return_value=True), \
-                patch("main_task.icon",return_value=(64,806)):
+        with patch("game_packs.sgbh.tasks.hero.hero_training.first_card",return_value=(64,145)), \
+                patch("game_packs.sgbh.tasks.hero.hero_training.is_roster",return_value=True), \
+                patch("game_packs.sgbh.tasks.report.main_task.icon",return_value=(64,806)):
             self.assertEqual(escape(reader,im),("武将列表",(64,806)))
 
     def test_history_close_requires_title_count_and_cross(self):
-        from return_path import escape
+        from game_packs.sgbh.navigation.return_path import escape
         from test_troop_training import paste
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         im = np.zeros((846,476,3),np.uint8)
         paste(im,np.pad(sample("nobility_close"),((3,3),(3,3),(0,0)),mode="reflect"),440,118)
         reader = Mock()
@@ -38,22 +38,22 @@ class Recovery(unittest.TestCase):
             self.assertEqual(escape(reader,im),expected)
 
     def test_idle_building_detail_returns_through_verified_header(self):
-        from return_path import escape
+        from game_packs.sgbh.navigation.return_path import escape
         image = np.zeros((846,476,3), np.uint8)
         reader = Mock()
         reader.labels.return_value = []
         reader.read.side_effect = lambda im,box,*args: "当前效果" if box == (150,379,176,34) else ""
-        with patch("main_task.building_icon",side_effect=lambda im,key:(411,355) if key=="arrow" else None), \
-             patch("construction._identity",return_value=("火炉",22)), \
-             patch("construction.recommended",return_value=(("火炉",22),(409,355))), \
-             patch("report_build.running_detail",return_value=None):
+        with patch("game_packs.sgbh.tasks.report.main_task.building_icon",side_effect=lambda im,key:(411,355) if key=="arrow" else None), \
+             patch("game_packs.sgbh.tasks.city.construction._identity",return_value=("火炉",22)), \
+             patch("game_packs.sgbh.tasks.city.construction.recommended",return_value=(("火炉",22),(409,355))), \
+             patch("game_packs.sgbh.tasks.report.report_build.running_detail",return_value=None):
             self.assertEqual(escape(reader,image),("建筑详情",(238,314)))
             reader.read.side_effect = None
             reader.read.return_value = ""
             self.assertIsNone(escape(reader,image))
 
     def test_menghuo_scrolls_back_and_rechecks_before_tapping(self):
-        from menghuo import attempt
+        from game_packs.sgbh.tasks.events.menghuo import attempt
         for shifted in (False,True):
             d = Mock()
             d.has_pending.return_value = False
@@ -75,7 +75,7 @@ class Recovery(unittest.TestCase):
         stop.wait.return_value = stop.is_set.return_value = False
         home = np.zeros((846,476,3), np.uint8)
         tap = Mock()
-        with patch("return_path.queue_map", side_effect=lambda im: im is home):
+        with patch("game_packs.sgbh.navigation.return_path.queue_map", side_effect=lambda im: im is home):
             frame = Mock(side_effect=[panel(),panel(),home])
             self.assertTrue(restore_known(Mock(),frame,tap,stop,Mock()))
             tap.assert_called_once_with(54,807,1.3)
@@ -85,7 +85,7 @@ class Recovery(unittest.TestCase):
 
     def test_camp_menu_recovery_taps_empty_snow_then_checks_map(self):
         from test_troop_training import paste
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         stop = Mock()
         stop.wait.return_value = stop.is_set.return_value = False
         reader = Mock()
@@ -97,7 +97,7 @@ class Recovery(unittest.TestCase):
         home = np.zeros_like(scene)
         tap = Mock()
         frame = Mock(side_effect=[scene,scene,home])
-        with patch("return_path.queue_map",side_effect=lambda im:im is home):
+        with patch("game_packs.sgbh.navigation.return_path.queue_map",side_effect=lambda im:im is home):
             self.assertTrue(restore_known(reader,frame,tap,stop,Mock()))
             tap.assert_called_once_with(220,630,1.3)
             tap.reset_mock()
@@ -108,9 +108,9 @@ class Recovery(unittest.TestCase):
             self.assertEqual([c.args for c in tap.call_args_list],[(220,630,1.3)]*2)
 
     def test_resident_recovery_only_continues_reward_after_verified_settlement(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         from test_beacon import canvas
-        from return_path import escape
+        from game_packs.sgbh.navigation.return_path import escape
         from threading import Event
         reader = Mock()
         reader.labels.return_value = []
@@ -140,19 +140,19 @@ class Recovery(unittest.TestCase):
         d.confirm.assert_called_once_with(1)
 
     def test_coal_upgrade_direct_sheet_uses_existing_guards(self):
-        from main_task import MainTask
+        from game_packs.sgbh.tasks.report.main_task import MainTask
         task = Mock(build_target="煤矿等级达到21级")
         task.reader.labels.return_value = []
         task.reader.read.return_value = "煤矿等级20"
         task.panel_frame.return_value = panel(), 1
-        with patch("construction.upgrade_panel", return_value=Mock(identity=("煤矿",20))), \
-                patch("report_build.upgrade") as upgrade:
+        with patch("game_packs.sgbh.tasks.city.construction.upgrade_panel", return_value=Mock(identity=("煤矿",20))), \
+                patch("game_packs.sgbh.tasks.report.report_build.upgrade") as upgrade:
             MainTask.build(task)
             upgrade.assert_called_once_with(task, "煤矿", task.build_target)
         task.click.assert_not_called()
 
     def test_dong_card_fallback_reads_same_row_twice(self):
-        import dongzhuo
+        from game_packs.sgbh.tasks.events import dongzhuo
         d = Mock()
         d.reader.read.side_effect = lambda im,box,scale: (
             "群雄讨董进度:3/5" if box[2] == 187 else "")
@@ -161,8 +161,8 @@ class Recovery(unittest.TestCase):
         d.tap.assert_not_called()
 
     def test_farm_rechecks_capacity_without_relaxing_load(self):
-        from beacon_missions import formation
-        from quest import reference
+        from game_packs.sgbh.tasks.beacon.beacon_missions import formation
+        from game_packs.sgbh.tasks.report.quest import reference
         r = Mock()
         r.read.side_effect = lambda im,box,s: {
             151:"特等农舍",5:("军队容量:123/200" if s!=4 else ""),
@@ -189,7 +189,7 @@ class Recovery(unittest.TestCase):
         for power, travel in [(5000,20),(5001,420),(5001,30)]:
             d = Mock()
             d.reader.labels.return_value = [("消失倒计时00:10:00",0,0)]
-            with patch("menghuo._stable",side_effect=[(5000,(1,2),(230,350)),(235,500),
+            with patch("game_packs.sgbh.tasks.events.menghuo._stable",side_effect=[(5000,(1,2),(230,350)),(235,500),
                        (power,travel,("目标:孟获",(3,4),10)),None]):
                 launch(d,4)
             self.assertEqual(d.record.called, power>5000 and travel<420)

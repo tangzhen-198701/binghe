@@ -9,10 +9,10 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import caravan as cart
-from caravan_levels import qualifies, levels
-from daily import Daily, Pause
-from gameplay import current_rules, rule_session
+from game_packs.sgbh.tasks.caravan import caravan as cart
+from game_packs.sgbh.tasks.caravan.caravan_levels import qualifies, levels
+from game_packs.sgbh.tasks.daily.daily import Daily, Pause
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
 from test_beacon import canvas
 
 
@@ -50,7 +50,7 @@ def dispatch():
 
 
 def level_screen(own, values):
-    from quest import game_sample
+    from game_packs.sgbh.tasks.report.quest import game_sample
     im = canvas(("back",64,806)) if own else road(False, ("cart_go",322,670), ("cart_share",152,670))
     digits = np.hsplit(game_sample("cart_level_digits"), 10)
     for i, value in enumerate(values):
@@ -87,9 +87,9 @@ class Caravan(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.world = canvas(("cart_entry", 32, 518))
-        self.enterContext(patch("caravan.map_kind", side_effect=lambda im: im is self.world))
-        self.enterContext(patch("caravan.welcome", return_value=False))
-        self.enterContext(patch("web_ready.wait_ready", side_effect=lambda b, capture, *a, **k: capture()))
+        self.enterContext(patch("game_packs.sgbh.tasks.caravan.caravan.map_kind", side_effect=lambda im: im is self.world))
+        self.enterContext(patch("game_packs.sgbh.tasks.caravan.caravan.welcome", return_value=False))
+        self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready", side_effect=lambda b, capture, *a, **k: capture()))
         self.mine = road(True)
         self.other = road()
         self.reward = canvas(("rewards", 238, 190), ("continue", 238, 803))
@@ -104,8 +104,8 @@ class Caravan(unittest.TestCase):
     def test_subtasks_are_independent(self):
         for item in ("同盟商队","我的商队","他人商队"):
             d = self.replay(self.world,self.world,self.other,self.other,self.world)
-            with patch("caravan.collect") as claim, patch("caravan.send_carts") as send, \
-                    patch("caravan.loot") as loot, patch("extra_tasks.alliance_carts") as alliance:
+            with patch("game_packs.sgbh.tasks.caravan.caravan.collect") as claim, patch("game_packs.sgbh.tasks.caravan.caravan.send_carts") as send, \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.loot") as loot, patch("game_packs.sgbh.tasks.treasure.extra_tasks.alliance_carts") as alliance:
                 cart.run_caravan(d,False,(item,))
                 self.assertEqual(claim.called,item=="我的商队")
                 self.assertEqual(send.called,item=="我的商队")
@@ -153,8 +153,8 @@ class Caravan(unittest.TestCase):
             d = self.replay(self.other,self.world,self.world,roster,second,
                             self.world,self.world,self.other)
             d.last = self.other
-            with patch("hero_training.menu", return_value=(123,819)), \
-                    patch("hero_training.is_roster",return_value=True):
+            with patch("game_packs.sgbh.tasks.hero.hero_training.menu", return_value=(123,819)), \
+                    patch("game_packs.sgbh.tasks.hero.hero_training.is_roster",return_value=True):
                 actual = cart.roster_levels(d)
             self.assertEqual(actual, team if second is roster else None)
             self.assertEqual(d.taps, [(65,808),(123,819),(64,806),(32,518)])
@@ -215,8 +215,8 @@ class Caravan(unittest.TestCase):
     def test_welcome_arrives_during_transition_to_caravan(self):
         delayed = canvas()
         d = self.replay(canvas(), delayed, delayed, delayed, self.other)
-        with patch("caravan.welcome", side_effect=lambda im: im is delayed), \
-                patch("caravan.control", side_effect=[(236,651), (236,658), (236,659)]):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.welcome", side_effect=lambda im: im is delayed), \
+                patch("game_packs.sgbh.tasks.caravan.caravan.control", side_effect=[(236,651), (236,658), (236,659)]):
             cart._enter_caravan(d, (32,518))
         self.assertEqual(d.taps, [(32,518), (236,659)])
         self.assertIs(d.last, self.other)
@@ -260,7 +260,7 @@ class Caravan(unittest.TestCase):
             d.last = empty
             d.reader.labels.return_value = [(text, 235, 657)]
             d.reader.read.return_value = "普通马车。"
-            with patch("caravan.remaining", side_effect=[4, 4, after, 0]):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.remaining", side_effect=[4, 4, after, 0]):
                 cart.send_carts(d)
             self.assertEqual(d.taps, [(137, 367), (411, 218) if text else (239, 674)])
             self.assertEqual(d.has_pending("商队护送"), not text and after == 4)
@@ -312,12 +312,12 @@ class Caravan(unittest.TestCase):
                 def inspect(bot,point):
                     visits.append(point[0])
                     return names[point[0]],(239,674)
-                with patch("caravan.remaining",return_value=1), patch("caravan._close_cart"), patch("caravan._inspect_cart",inspect):
+                with patch("game_packs.sgbh.tasks.caravan.caravan.remaining",return_value=1), patch("game_packs.sgbh.tasks.caravan.caravan._close_cart"), patch("game_packs.sgbh.tasks.caravan.caravan._inspect_cart",inspect):
                     self.assertEqual(cart._choose_cart(d,1,((137,367),(209,367)))[0],high)
                 self.assertEqual(visits,[137,209,137] if first==high else [137,209])
 
     def test_elite_title_fallback_only_inside_carriage_header(self):
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         im = dispatch()
         im[304:332,190:287] = sample("cart_elite_title")
         reader = Mock()
@@ -334,7 +334,7 @@ class Caravan(unittest.TestCase):
         self.assertEqual(cart._inspect_cart(d,(137,367))[0],"优良")
 
     def test_coloured_titles_override_misread_quality(self):
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         for quality, key in (("史诗", "cart_epic_title"), ("精英", "cart_elite_title"),
                              ("优良", "cart_good_title")):
             panel = dispatch()
@@ -353,7 +353,7 @@ class Caravan(unittest.TestCase):
             d = self.replay(empty, panel, panel, empty, empty, panel, panel, empty)
             d.last = empty
             d.reader.read.side_effect = titles
-            with patch("caravan.remaining", return_value=1):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.remaining", return_value=1):
                 cart.send_carts(d)
             self.assertEqual(d.taps, [(137,367),(411,218),(209,367),(411,218)])
             self.assertEqual(d.count("商队护送"), 0)
@@ -366,7 +366,7 @@ class Caravan(unittest.TestCase):
         d = self.replay(empty, short, short, empty, empty, panel, panel, self.mine)
         d.last = empty
         d.reader.read.side_effect = ["史诗马车"] * 2 + ["普通马车"] * 2
-        with patch("caravan.remaining", side_effect=[1,1,1,0,0]):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.remaining", side_effect=[1,1,1,0,0]):
             cart.send_carts(d)
         self.assertEqual(d.taps, [(137,367),(411,218),(209,367),(239,674)])
         self.assertEqual(d.count("商队护送"), 1)
@@ -391,7 +391,7 @@ class Caravan(unittest.TestCase):
                             empty, dialog, dialog, self.mine)
             d.last = empty
             d.reader.read.side_effect = [s+"马车" for s in (first, second, recheck) for _ in range(2)]
-            with patch("caravan.remaining",side_effect=[1,1,1,1,0,0]):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.remaining",side_effect=[1,1,1,1,0,0]):
                 cart.send_carts(d)
             self.assertEqual(d.taps, [(137,367),(411,218),(209,367),(411,218),(137,367),
                                       (239,674) if expected else (411,218)])
@@ -400,7 +400,7 @@ class Caravan(unittest.TestCase):
         d.last = empty
         d.reader.read.return_value = "普通马车"
         with rule_session(replace(current_rules(),caravan_quality_order=("普通","优良","精英","史诗","传奇"))), \
-                patch("caravan.remaining",side_effect=[1,1,1,1,0,0]):
+                patch("game_packs.sgbh.tasks.caravan.caravan.remaining",side_effect=[1,1,1,1,0,0]):
             cart.send_carts(d)
         self.assertEqual(d.taps,[(137,367),(411,218),(209,367),(411,218),(137,367),(239,674)])
 
@@ -410,20 +410,20 @@ class Caravan(unittest.TestCase):
                                       (empty, self.mine, [1]), (empty, empty, [1,0])):
             d = self.replay(fresh)
             d.last = start
-            with patch("caravan.remaining",side_effect=counts):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.remaining",side_effect=counts):
                 cart.send_carts(d)
             self.assertFalse(d.taps)
         for titles in (["未知马车"], ["传奇马车","普通马车"], ["传奇马车史诗马车"]):
             d = self.replay(empty, dialog, dialog, self.mine)
             d.last = empty
             d.reader.read.side_effect = titles
-            with patch("caravan.remaining",return_value=1):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.remaining",return_value=1):
                 cart.send_carts(d)
             self.assertEqual(d.taps, [(137,367), (411,218)])
             self.assertEqual(d.count("商队护送"), 0)
 
     def test_identical_swords_must_be_located_on_opposite_sides(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         im = reference("daily/8").copy()
         im[:64, 376:] = im[:64, :100]
         left, right, start, back = cart.duel(im)
@@ -452,7 +452,7 @@ class Caravan(unittest.TestCase):
             d = self.replay(canvas(), self.other)
             d.last = canvas()
             d.reader.read.return_value = "次数:3"
-            with patch("caravan.duel", return_value=controls):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.duel", return_value=controls):
                 cart.try_duel(d, 4, (45+lead,45,45,45,45), (45,)*5, canvas())
             self.assertEqual(d.taps, [self.fight] if lead == 5 else [])
             self.assertFalse(d.has_pending("商队掠夺"))
@@ -460,7 +460,7 @@ class Caravan(unittest.TestCase):
     def test_changed_duel_does_not_start(self):
         d = self.replay(canvas())
         d.last = canvas()
-        with patch("caravan.duel", side_effect=[(0,0,self.fight,self.cancel), None]):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.duel", side_effect=[(0,0,self.fight,self.cancel), None]):
             with self.assertRaises(Pause):
                 cart.try_duel(d, 4, (46,)*5, (45,)*5, canvas())
         self.assertFalse(d.taps)
@@ -502,11 +502,11 @@ class Caravan(unittest.TestCase):
             driver.last = self.other
             return True
         d.tap = click
-        with patch("caravan.roster_levels", return_value=(46,)*5), patch("caravan.levels", return_value=(45,)*5), \
-                patch("caravan.candidates", side_effect=lambda im: positions[:len(pages[0])]), \
-                patch("caravan.remaining", side_effect=lambda *a: 3-len(chosen)), \
-                patch("caravan.free_refreshes", side_effect=lambda *a: free), \
-                patch("caravan.wait_for"), patch("caravan.try_duel", side_effect=fight):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.roster_levels", return_value=(46,)*5), patch("game_packs.sgbh.tasks.caravan.caravan.levels", return_value=(45,)*5), \
+                patch("game_packs.sgbh.tasks.caravan.caravan.candidates", side_effect=lambda im: positions[:len(pages[0])]), \
+                patch("game_packs.sgbh.tasks.caravan.caravan.remaining", side_effect=lambda *a: 3-len(chosen)), \
+                patch("game_packs.sgbh.tasks.caravan.caravan.free_refreshes", side_effect=lambda *a: free), \
+                patch("game_packs.sgbh.tasks.caravan.caravan.wait_for"), patch("game_packs.sgbh.tasks.caravan.caravan.try_duel", side_effect=fight):
             cart.loot(d)
         self.assertEqual(chosen, ["传奇","精英","普通"])
         self.assertFalse(d.has_pending(cart.REFRESH))
@@ -514,7 +514,7 @@ class Caravan(unittest.TestCase):
     def test_unverified_refresh_is_not_repeated(self):
         d = self.replay()
         d.last = self.other
-        with patch("caravan.remaining", return_value=2), patch("caravan.free_refreshes", return_value=1):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.remaining", return_value=2), patch("game_packs.sgbh.tasks.caravan.caravan.free_refreshes", return_value=1):
             for _ in range(2):
                 self.assertFalse(cart._refresh(d, 2, 1))
         self.assertEqual(d.taps, [(83,135)])
@@ -530,14 +530,14 @@ class Caravan(unittest.TestCase):
             steps = [battle, battle] if via_duel else []
             d = self.replay(self.other, self.other, target, target, world, world, *steps,
                             self.other, *([self.other] if after == 0 else []), self.other, self.world)
-            with patch("caravan.map_kind", side_effect=lambda im: "城外" if im is world or im is self.world else None), \
-                    patch("caravan.roster_levels", return_value=(46,)*5), \
-                    patch("caravan.levels", return_value=(45,)*5), \
-                    patch("caravan.same_escort", return_value=True), \
-                    patch("caravan.candidates", return_value=[(137,178)]), \
-                    patch("caravan.duel", side_effect=lambda im: (0,0,self.fight,self.cancel) if im is battle else None), \
-                    patch("caravan.remaining", side_effect=lambda reader,im,mine: after if (312,374) in d.taps else 1), \
-                    patch("extra_tasks.alliance_carts") as alliance:
+            with patch("game_packs.sgbh.tasks.caravan.caravan.map_kind", side_effect=lambda im: "城外" if im is world or im is self.world else None), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.roster_levels", return_value=(46,)*5), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.levels", return_value=(45,)*5), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.same_escort", return_value=True), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.candidates", return_value=[(137,178)]), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.duel", side_effect=lambda im: (0,0,self.fight,self.cancel) if im is battle else None), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.remaining", side_effect=lambda reader,im,mine: after if (312,374) in d.taps else 1), \
+                    patch("game_packs.sgbh.tasks.treasure.extra_tasks.alliance_carts") as alliance:
                 cart.run_caravan(d, False, ("他人商队", "同盟商队"))
             alliance.assert_called_once_with(d)
             self.assertEqual(d.taps, [(137,178), (322,670), (312,374)] +
@@ -571,7 +571,7 @@ class Caravan(unittest.TestCase):
     def test_changed_world_escort_is_not_attacked(self):
         d = self.replay(canvas())
         d.last = canvas()
-        with patch("caravan.world_cart", return_value=(312,374)):
+        with patch("game_packs.sgbh.tasks.caravan.caravan.world_cart", return_value=(312,374)):
             self.assertFalse(cart.try_duel(d, 1, (46,)*5, (45,)*5, canvas()))
         self.assertFalse(d.taps)
         self.assertFalse(d.has_pending("商队掠夺"))
@@ -581,10 +581,10 @@ class Caravan(unittest.TestCase):
         for readings in ([(45,45,45,45,46)]*2, [None], [(45,)*5, (44,)*5], [(46,)*5, (46,)*5]):
             d = self.replay(self.other, target, target, self.other)
             d.last = self.other
-            with patch("caravan.roster_levels", return_value=(46,)*5), \
-                    patch("caravan.candidates",return_value=[(137,178)]), \
-                    patch("caravan.levels",side_effect=readings), \
-                    patch("caravan.remaining",return_value=4):
+            with patch("game_packs.sgbh.tasks.caravan.caravan.roster_levels", return_value=(46,)*5), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.candidates",return_value=[(137,178)]), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.levels",side_effect=readings), \
+                    patch("game_packs.sgbh.tasks.caravan.caravan.remaining",return_value=4):
                 cart.loot(d)
             self.assertEqual(d.taps, [(137,178), (412,183)])
             self.assertFalse(d.has_pending("商队掠夺"))
@@ -596,7 +596,7 @@ class Caravan(unittest.TestCase):
             if text.endswith("3"):
                 d.last[90:118, 10:40] = 0
             d.reader.read.return_value = text
-            with patch("caravan.candidates") as candidates:
+            with patch("game_packs.sgbh.tasks.caravan.caravan.candidates") as candidates:
                 cart.loot(d)
                 candidates.assert_not_called()
             self.assertFalse(d.taps)

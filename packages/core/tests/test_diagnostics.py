@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from diagnostics import configure, diagnose
+from infrastructure.diagnostics import configure, diagnose
 
 class DiagnosticsTest(unittest.TestCase):
     def test_traceback(self):

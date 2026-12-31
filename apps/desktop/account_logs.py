@@ -3,7 +3,7 @@ import os
 import time
 from contextlib import contextmanager
 
-from rotation import account_key
+from scheduler.rotation import account_key
 
 
 def desktop():

@@ -3,11 +3,11 @@ from unittest.mock import Mock, patch
 from dataclasses import replace
 import numpy as np
 
-import campaign_rewards
-import hero_training
-import report_build
-import troop_training
-from hero_roster import Card
+from game_packs.sgbh.tasks.events import campaign_rewards
+from game_packs.sgbh.tasks.hero import hero_training
+from game_packs.sgbh.tasks.report import report_build
+from game_packs.sgbh.tasks.city import troop_training
+from game_packs.sgbh.tasks.hero.hero_roster import Card
 
 
 class AfternoonB(unittest.TestCase):
@@ -26,7 +26,7 @@ class AfternoonB(unittest.TestCase):
         second = Card((180,147),"传奇","群","骑兵")
         self.im[190:215,25:84] = (0,190,0)
         self.reader.read.return_value = "可招募"
-        with patch("hero_roster.visible",return_value=[first,second]), patch.object(hero_training,"is_roster",return_value=True):
+        with patch("game_packs.sgbh.tasks.hero.hero_roster.visible",return_value=[first,second]), patch.object(hero_training,"is_roster",return_value=True):
             self.assertEqual(hero_training.owned_cards(self.reader,self.im),[second])
             self.assertTrue(hero_training.still_first(self.reader,self.im,second.point,second))
             self.assertFalse(hero_training.still_first(self.reader,self.im,first.point,first))
@@ -47,7 +47,7 @@ class AfternoonB(unittest.TestCase):
         self.assertFalse(troop_training.two_camp_drawer(self.reader,self.im,rows))
 
     def test_slow_capture_does_not_add_two_more_screenshots(self):
-        from quest import wait_report_scroll
+        from game_packs.sgbh.tasks.report.quest import wait_report_scroll
         before,frame,stop = Mock(),Mock(),Mock()
         before.metadata = {"frame_id":206,"elapsed_ms":4908}
         stop.wait.return_value = False

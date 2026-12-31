@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "enabled": false,
+  "mode": "shadow",
+  "allowed_goals": ["queue.inspect"],
+  "allowed_skills": ["notice.close", "drawer.open", "queue.read", "drawer.close"],
+  "models": {"scene": false, "detector": false, "vlm": false},
+  "memory": false,
+  "collection": false,
+  "teaching": false,
+  "training": false,
+  "max_inputs": 4,
+  "max_samples_per_check": 4,
+  "max_replans": 2,
+  "deadline_ms": 30000
+}

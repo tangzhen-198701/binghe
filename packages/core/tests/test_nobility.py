@@ -8,12 +8,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import gameplay
-import nobility as n
-import polling
-from daily import Daily
-from plan_settings import poll_options
-from round_audit import Round, inventory, verdict
+from game_packs.sgbh.policies import gameplay
+from game_packs.sgbh.tasks.daily import nobility as n
+from game_packs.sgbh.execution import polling
+from game_packs.sgbh.tasks.daily.daily import Daily
+from game_packs.sgbh.policies.plan_settings import poll_options
+from game_packs.sgbh.execution.round_audit import Round, inventory, verdict
 
 
 class NobilityTests(unittest.TestCase):
@@ -106,7 +106,7 @@ class NobilityTests(unittest.TestCase):
         page = n.Detail((333,168),(420,168),(65,805))
         d.frame.return_value = d.last.copy()
         with patch.object(n, "timer", return_value=None), patch.object(n, "detail", return_value=None), \
-                patch("frame_diagnostics.failure") as failure, self.assertRaisesRegex(n.Pause, "详情页不稳定"):
+                patch("infrastructure.frame_diagnostics.failure") as failure, self.assertRaisesRegex(n.Pause, "详情页不稳定"):
             n.chest(d, page)
         failure.assert_called_once()
         self.assertIs(failure.call_args.args[2], d.frame.return_value)
@@ -169,7 +169,7 @@ class NobilityTests(unittest.TestCase):
             self.assertEqual(verdict([d.report.call_args.args[0]])[0],"待核实")
 
     def test_chest_timer_without_red_dot_needs_cross_and_other_anchors(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         im = self.fake().last
         def place(name,x,y):
             tile = np.pad(game_sample(name),((3,3),(3,3),(0,0)),mode="reflect")
@@ -189,7 +189,7 @@ class NobilityTests(unittest.TestCase):
 
     def test_badged_chest_requires_lid_body_dot_and_stable_detail(self):
         import cv2
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         d = self.fake()
         im = d.last
         for name,x,y in (("nobility_title",238,24),("nobility_level",166,89),
@@ -222,7 +222,7 @@ class NobilityTests(unittest.TestCase):
             with patch.object(n,"entry",return_value=(93,48)), patch.object(n,"detail",
                     side_effect=frames+([page,page] if frames[-1] else [])), \
                     patch.object(n,"chest") as chest, patch.object(n,"queue_map",return_value="城内"), \
-                    patch("frame_diagnostics.failure") as failure:
+                    patch("infrastructure.frame_diagnostics.failure") as failure:
                 if frames[-1]:
                     n.run_nobility(d)
                     chest.assert_called_once_with(d,page)
@@ -245,7 +245,7 @@ class NobilityTests(unittest.TestCase):
             self.assertEqual([call.args[:2] for call in d.tap.call_args_list], [(93,48),page.back])
 
     def test_paid_button_unrelated_row_and_zero_overlay_rejected(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         im = self.fake().last
         def put(name,x,y):
             sample = game_sample("nobility_"+name)

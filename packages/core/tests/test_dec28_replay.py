@@ -3,14 +3,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-import construction
-import guided_star
-import hero_training
-import resident
-import task_guides
-from hero_roster import Card
-from quest import game_sample
-from main_task import MainTask
+from game_packs.sgbh.tasks.city import construction
+from game_packs.sgbh.tasks.hero import guided_star
+from game_packs.sgbh.tasks.hero import hero_training
+from game_packs.sgbh.tasks.city import resident
+from game_packs.sgbh.vision import task_guides
+from game_packs.sgbh.tasks.hero.hero_roster import Card
+from game_packs.sgbh.tasks.report.quest import game_sample
+from game_packs.sgbh.tasks.report.main_task import MainTask
 
 
 class December28(unittest.TestCase):
@@ -48,7 +48,7 @@ class December28(unittest.TestCase):
         reader.labels.return_value = []
         chosen = Card((64,147),"传奇","群","骑兵")
         task = MainTask(reader,Mock(side_effect=[roster,roster,roster,detail]),tap,stop,Mock(),300,Mock())
-        with patch("hero_roster.visible",return_value=[chosen]), patch.object(hero_training,"first_card",return_value=(64,145)), \
+        with patch("game_packs.sgbh.tasks.hero.hero_roster.visible",return_value=[chosen]), patch.object(hero_training,"first_card",return_value=(64,145)), \
                 patch.object(hero_training,"guided_upgrade",return_value=False), patch.object(task,"upgrade_once") as upgrade:
             task.hero(1,65)
             self.assertEqual(tap.call_count,2)
@@ -59,15 +59,15 @@ class December28(unittest.TestCase):
         task.stop.wait.return_value = False
         task.frame.return_value = np.zeros((846,476,3),np.uint8)
         chosen = Card((64,147),"传奇","群","骑兵")
-        with patch("hero_roster.visible",return_value=[chosen]), patch.object(hero_training,"first_card",return_value=(64,145)), \
+        with patch("game_packs.sgbh.tasks.hero.hero_roster.visible",return_value=[chosen]), patch.object(hero_training,"first_card",return_value=(64,145)), \
                 patch.object(hero_training,"is_roster",return_value=True),patch.object(guided_star,"detail",return_value=None):
             guided_star.promote(task,Mock(),4)
             self.assertEqual([c.args[0] for c in task.click.call_args_list], [chosen.point]*2)
 
 
     def test_green_tick_finishes_recruit_only_without_more_scrolling(self):
-        from daily import Daily, daily_actions
-        from gameplay import current_rules
+        from game_packs.sgbh.tasks.daily.daily import Daily, daily_actions
+        from game_packs.sgbh.policies.gameplay import current_rules
         from datetime import date
         d = Daily.__new__(Daily)
         d.browser = Mock(mode="background",recruit_complete_day=None)
@@ -80,14 +80,14 @@ class December28(unittest.TestCase):
             return []
         d.visible_daily_rows = visible
         follow = daily_actions(d,current_rules(),("招募",))
-        with patch("quest.task_page",return_value=im):
+        with patch("game_packs.sgbh.tasks.report.quest.task_page",return_value=im):
             d.daily_rows(follow, ())
         d.browser.request.assert_not_called()
         self.assertEqual(d.browser.recruit_complete_day,date.today())
 
     def test_finished_recruit_scan_not_interrupted_by_later_timeout(self):
-        from gameplay import current_rules
-        from round_audit import RoundEvents
+        from game_packs.sgbh.policies.gameplay import current_rules
+        from game_packs.sgbh.execution.round_audit import RoundEvents
         sink = RoundEvents(Mock())
         sink.interrupt_reason = "单轮超时"
         with self.assertRaises(InterruptedError), sink.capture("轮询",(),current_rules(),
@@ -119,29 +119,29 @@ class December28(unittest.TestCase):
         im[334:371,360:458] = (215,165,55)
         reader = Mock()
         reader.read.side_effect = lambda im,box,s: {4:"民居己等级19",153:"当前选择",109:"需要建筑等级达到:20级"}.get(box[0],"")
-        with patch("task_guides.fingertips",return_value=iter([(431,344)])):
+        with patch("game_packs.sgbh.vision.task_guides.fingertips",return_value=iter([(431,344)])):
             point = construction.housing_backdrop(reader,im)
             self.assertTrue(point and point[0] == 238 and point[1] < 330)
         reader.read.side_effect = lambda *_: "民居己等级19"
-        with patch("task_guides.fingertips",return_value=iter([(431,344)])):
+        with patch("game_packs.sgbh.vision.task_guides.fingertips",return_value=iter([(431,344)])):
             self.assertIsNone(construction.housing_backdrop(reader,im))
 
 
     def test_unknown_mission_and_treatment_keep_evidence_without_resubmission(self):
-        from beacon_missions import Missions
-        import healing
+        from game_packs.sgbh.tasks.beacon.beacon_missions import Missions
+        from game_packs.sgbh.tasks.city import healing
         d = Mock()
         d.last = np.zeros((846,476,3),np.uint8)
         d.reader.read.return_value = ""
         d.has_pending.return_value = False
-        with patch("frame_diagnostics.failure") as evidence, patch("beacon_missions.go_button",return_value=(218,229)), \
-                patch("beacon_missions.close_detail") as close:
+        with patch("infrastructure.frame_diagnostics.failure") as evidence, patch("game_packs.sgbh.tasks.beacon.beacon_missions.go_button",return_value=(218,229)), \
+                patch("game_packs.sgbh.tasks.beacon.beacon_missions.close_detail") as close:
             self.assertEqual(Missions.__new__(Missions).try_pin(d,(218,229),5),5)
             close.assert_called_once()
             evidence.assert_called_once()
             d.tap.assert_not_called()
-        with patch("frame_diagnostics.failure") as evidence, patch("healing.open_hospital",return_value=True), \
-                patch("healing.stable",side_effect=[("ready",2165,(238,818)),None]),patch("healing.queue_map",return_value="城内"):
+        with patch("infrastructure.frame_diagnostics.failure") as evidence, patch("game_packs.sgbh.tasks.city.healing.open_hospital",return_value=True), \
+                patch("game_packs.sgbh.tasks.city.healing.stable",side_effect=[("ready",2165,(238,818)),None]),patch("game_packs.sgbh.tasks.city.healing.queue_map",return_value="城内"):
             healing.run_healing(d,Mock())
             d.tap.assert_called_once()
             d.confirm.assert_not_called()
@@ -149,8 +149,8 @@ class December28(unittest.TestCase):
 
 
     def test_transient_capture_wait_not_attributed_to_alliance_help(self):
-        from gameplay import current_rules
-        from round_audit import Round
+        from game_packs.sgbh.policies.gameplay import current_rules
+        from game_packs.sgbh.execution.round_audit import Round
         report = Round("轮询",(),current_rules(),{"items":["支援同盟互助"],"alliance":True})
         report.enter("轮询任务")
         report.record("同盟帮助 · 已核实全部帮助按钮连续两帧不可用")
@@ -162,7 +162,7 @@ class December28(unittest.TestCase):
 
     def test_report_green_tick_requires_execution_and_two_consistent_reads(self):
         from datetime import date
-        import quest
+        from game_packs.sgbh.tasks.report import quest
         im = np.zeros((846,476,3),np.uint8)
         stop = Mock()
         stop.is_set.return_value = stop.wait.return_value = False
@@ -177,7 +177,7 @@ class December28(unittest.TestCase):
             reader.read.side_effect = lambda im,box,s: label if agree or s==3 else "完成其他任务"
             with patch.multiple(quest,report_title=lambda *_:"日常任务",task_page=lambda *_args,**kw:im,
                                 reward_buttons=lambda *_:[],rows=rows,task_control=lambda *_:(100,200),
-                                same_report_page=lambda *_:True),patch("visual_controls.green_tick",return_value=True):
+                                same_report_page=lambda *_:True),patch("game_packs.sgbh.vision.visual_controls.green_tick",return_value=True):
                 quest.read_task(phone,reader,lambda:im,Mock(),stop,Mock(),navigate=execute,opened=True)
             self.assertEqual(phone.recruit_complete_day,date.today() if done else None)
 

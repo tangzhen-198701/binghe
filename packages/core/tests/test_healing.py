@@ -6,13 +6,13 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import healing
-from gameplay import BUILDING_ORDER, HEAL_POLL, current_rules, rule_session
-from home_actions import MutualHelp
-from plan_settings import poll_options
-from polling import run_poll
-from quest import game_sample, reference
-from round_audit import inventory, verdict
+from game_packs.sgbh.tasks.city import healing
+from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, HEAL_POLL, current_rules, rule_session
+from game_packs.sgbh.navigation.home_actions import MutualHelp
+from game_packs.sgbh.policies.plan_settings import poll_options
+from game_packs.sgbh.execution.polling import run_poll
+from game_packs.sgbh.tasks.report.quest import game_sample, reference
+from game_packs.sgbh.execution.round_audit import inventory, verdict
 
 
 def put(im, name, x, y):
@@ -43,7 +43,7 @@ class HospitalTests(unittest.TestCase):
         self.assertNotIn(HEAL_POLL, poll_options(cfg, None, BUILDING_ORDER)["items"])
         cfg["items"].append(HEAL_POLL)
         self.assertEqual(list(inventory([], current_rules(), cfg))[-1], ("轮询任务", HEAL_POLL, ""))
-        with patch("polling.run_healing") as run, patch.multiple("polling", queue_map=lambda _: "城内",
+        with patch("game_packs.sgbh.execution.polling.run_healing") as run, patch.multiple("game_packs.sgbh.execution.polling", queue_map=lambda _: "城内",
                 _collapse=lambda _: None, welcome=lambda _: False, gift_result=lambda _: None,
                 return_to_town=Mock(), dismiss=Mock()):
             with rule_session(replace(current_rules(), free_healing=False)):
@@ -135,8 +135,8 @@ class HospitalTests(unittest.TestCase):
     def test_missing_hospital_action_captures_diagnostic_without_submit(self):
         d = self.d
         d.last = np.zeros_like(self.page)
-        with patch("healing.stable",side_effect=[("军医所",(186,373)),None]), \
-                patch("frame_diagnostics.failure") as failure, self.assertRaises(healing.Pause):
+        with patch("game_packs.sgbh.tasks.city.healing.stable",side_effect=[("军医所",(186,373)),None]), \
+                patch("infrastructure.frame_diagnostics.failure") as failure, self.assertRaises(healing.Pause):
             healing.open_hospital(d,Mock())
         d.tap.assert_called_once_with(186,373,1)
         failure.assert_called_once()
@@ -152,7 +152,7 @@ class HospitalTests(unittest.TestCase):
         d = self.d
         d.reader.labels.return_value = []
         d.frame.side_effect = [city, city, hospital, hospital, menu, menu]
-        with patch("healing.move") as drag:
+        with patch("game_packs.sgbh.tasks.city.healing.move") as drag:
             self.assertTrue(healing.open_hospital(d, Mock()))
         drag.assert_called_once()
         self.assertEqual([c.args for c in d.tap.call_args_list], [(186,373,1),(278,523,1)])
@@ -191,7 +191,7 @@ class HospitalTests(unittest.TestCase):
             if x == 238:
                 d.last = after
         d.tap.side_effect = tap
-        with patch("healing.open_hospital",return_value=True):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital",return_value=True):
             healing.run_healing(d,Mock())
         return verdict([" ".join(map(str,c.args)) for c in d.report.call_args_list])[0]
 
@@ -213,7 +213,7 @@ class HospitalTests(unittest.TestCase):
             d.last = next(frames, d.last)
             return d.last
         d.frame.side_effect = frame
-        with patch("healing.open_hospital", return_value=True), patch("frame_diagnostics.failure"):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital", return_value=True), patch("infrastructure.frame_diagnostics.failure"):
             healing.run_healing(d, Mock())
         self.assertEqual([c.args for c in d.tap.call_args_list], [(238,818,1),(62,818,1)])
         d.record.assert_called_once_with(HEAL_POLL)
@@ -248,7 +248,7 @@ class HospitalTests(unittest.TestCase):
         d,task = self.d,Mock()
         d.has_pending.return_value = True
         d.frame.return_value = self.page
-        with patch("healing.open_hospital",return_value=True):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital",return_value=True):
             healing.run_healing(d,task)
             healing.run_healing(d,task)
         self.assertEqual(sum(c.args[0]==238 for c in d.tap.call_args_list),1)
@@ -261,7 +261,7 @@ class HospitalTests(unittest.TestCase):
         self.d.has_pending.return_value = True
         self.d.frame.return_value = self.page
         self.d.reader.read.side_effect = ["1/100","2/100"] * 3
-        with patch("healing.open_hospital",return_value=True), self.assertRaises(healing.Pause):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital",return_value=True), self.assertRaises(healing.Pause):
             healing.run_healing(self.d,Mock())
         self.d.record.assert_not_called()
         self.d.tap.assert_not_called()
@@ -302,7 +302,7 @@ class HospitalTests(unittest.TestCase):
             elif x == 378:
                 d.last = self.running
         d.tap.side_effect = tap
-        with patch("healing.open_hospital", return_value=True):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital", return_value=True):
             healing.run_healing(d, task)
             healing.run_healing(d, task)
         self.assertEqual([c.args for c in d.tap.call_args_list], [(238,818,1),(378,801,1),(62,818,1)])
@@ -343,7 +343,7 @@ class HospitalTests(unittest.TestCase):
             self.labels[healing.RESOURCE_BOXES[3]] = "4964/" + str(4964 - self.d.frame.call_count % 2)
             return self.normal
         self.d.frame.side_effect = frame
-        with patch("healing.open_hospital", return_value=True), self.assertRaises(healing.Pause):
+        with patch("game_packs.sgbh.tasks.city.healing.open_hospital", return_value=True), self.assertRaises(healing.Pause):
             healing.run_healing(self.d, Mock())
         self.d.record.assert_not_called()
         self.d.tap.assert_not_called()
@@ -364,7 +364,7 @@ class HospitalTests(unittest.TestCase):
         self.assertEqual(click.call_count,2)
 
     def test_alliance_help_exact_text_recheck_and_rearm(self):
-        from home_actions import home_session, claim_research_help
+        from game_packs.sgbh.navigation.home_actions import home_session, claim_research_help
         im = np.zeros_like(self.page)
         im[350:403,141:321] = (220,140,30)
         reader, click, stop = Mock(), Mock(), Mock()
@@ -383,7 +383,7 @@ class HospitalTests(unittest.TestCase):
             MutualHelp().check(im,reader,lambda:im,click,stop,Mock())
             click.assert_called_once_with(231,376)
             self.assertFalse(claim_research_help((230,377)))
-            with patch("home_actions._map",return_value="城内"):
+            with patch("game_packs.sgbh.navigation.home_actions._map",return_value="城内"):
                 guard.check(np.zeros_like(im),reader,lambda:im,click,stop,Mock())
             guard.check(im,reader,lambda:im,click,stop,Mock())
             self.assertEqual(click.call_count,2)
@@ -413,7 +413,7 @@ class HospitalTests(unittest.TestCase):
         log.assert_any_call("治疗伤兵 · 已核实同盟帮助切换为加速，不点加速")
 
     def test_medical_shortcut_above_mail_only(self):
-        from beacon import sample
+        from game_packs.sgbh.tasks.beacon.beacon import sample
         im = np.zeros_like(self.page)
         im[606:648,420:465] = (38,160,45)
         im[618:642,429:457] = (38,94,172)
@@ -423,7 +423,7 @@ class HospitalTests(unittest.TestCase):
         reader.read.side_effect = lambda im,box,s: ("请求帮助" if box==(410,640,66,25)
                                                     else "已为您提供医疗帮助，当前进度1/38")
         guard = MutualHelp()
-        with patch("home_actions._map",return_value="城内") as scene:
+        with patch("game_packs.sgbh.navigation.home_actions._map",return_value="城内") as scene:
             guard.check(im,reader,lambda:im,click,stop,log)
             im[664:720,419:467] = sample("mail_entry")
             with rule_session(replace(current_rules(),healing_help_shortcut=False)):

@@ -114,7 +114,7 @@ class ConnectionModes(unittest.TestCase):
             self.assertIn("无窗口网页", confirm.call_args.args[1])
 
     def test_headless_timeout_explains_how_to_reopen_login(self):
-        from web_ready import wait_ready
+        from game_packs.sgbh.navigation.web_ready import wait_ready
         with self.assertRaisesRegex(app.PageLoading, "打开登录窗口"):
             wait_ready(Mock(headless=True), Mock(side_effect=app.PageLoading("等待")),
                        Mock(), self.ui.stop, Mock(), clock=Mock(side_effect=[0,121]))

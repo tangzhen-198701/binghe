@@ -8,13 +8,13 @@ from unittest.mock import Mock, call, patch
 import cv2
 import numpy as np
 
-from gameplay import current_rules, rule_session
-from home_actions import (chat_back, check_home, daily_entry, gift_point, gift_result, help_point, march_gift_point,
+from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+from game_packs.sgbh.navigation.home_actions import (chat_back, check_home, daily_entry, gift_point, gift_result, help_point, march_gift_point,
                           home_delay, home_session, on_entry)
-from map_controls import _icon
-from quest import reference
-from rogue import run_rogue
-from runner import run_report
+from game_packs.sgbh.vision.map_controls import _icon
+from game_packs.sgbh.tasks.report.quest import reference
+from game_packs.sgbh.tasks.world.rogue import run_rogue
+from game_packs.sgbh.execution.runner import run_report
 
 
 def reward():
@@ -76,7 +76,7 @@ class HomeTests(unittest.TestCase):
     def test_march_gift_before_next_tick_does_not_repeat_or_reset_timer(self):
         badge = reference("raidqueue")
         frame = Mock(return_value=badge)
-        with patch("home_actions.time.monotonic", return_value=0) as clock:
+        with patch("game_packs.sgbh.navigation.home_actions.time.monotonic", return_value=0) as clock:
             check_home(self.done, frame, self.tap, self.stop, self.log)
             clock.return_value = 20
             for image in (badge, badge, self.done, badge):
@@ -99,7 +99,7 @@ class HomeTests(unittest.TestCase):
     def test_five_minutes_shared_by_tasks_and_overdue_checks_coalesce(self):
         daily = Mock(last=self.done, stop=self.stop, tap=self.tap)
         daily.browser.mode = "background"
-        with patch("home_actions.time.monotonic", return_value=0) as clock:
+        with patch("game_packs.sgbh.navigation.home_actions.time.monotonic", return_value=0) as clock:
             daily_entry(daily)
             daily.last = self.map
             clock.return_value = 299.99
@@ -134,7 +134,7 @@ class HomeTests(unittest.TestCase):
             check()
             frame.assert_not_called()
         with rule_session(replace(current_rules(), home_recheck_seconds=30)), \
-                patch("home_actions.time.monotonic", return_value=10) as clock:
+                patch("game_packs.sgbh.navigation.home_actions.time.monotonic", return_value=10) as clock:
             check()
             self.assertEqual(home_delay(), 30)
             clock.return_value = 40
@@ -172,14 +172,14 @@ class HomeTests(unittest.TestCase):
         phone.click.side_effect = lambda x,y: clicks.append((round(now,2), x, y))
         self.stop.wait.side_effect = wait
         task = dict(raid3=True, name="流寇", enabled=True, limit=1)
-        with patch("runner.time.monotonic", side_effect=lambda: now), patch("runner.cycle", cycle):
+        with patch("game_packs.sgbh.execution.runner.time.monotonic", side_effect=lambda: now), patch("game_packs.sgbh.execution.runner.cycle", cycle):
             run_report(task, phone, Mock(), ":memory:", self.stop, self.log,
                        preview=False, scan=False, interval=600)
         self.assertEqual(rounds, [0, 600])
         self.assertEqual(clicks, [(300.35,772,928)])
 
     def test_idle_stop_or_outside_time_window_never_captures_or_clicks(self):
-        from runner import _wait_between_reports
+        from game_packs.sgbh.execution.runner import _wait_between_reports
         rules, phone = Mock(), Mock(mode="background")
         rules.reason.return_value = "不在执行时段"
         _wait_between_reports({"raid3":True}, phone, rules, self.stop, self.log, 300)
@@ -191,8 +191,8 @@ class HomeTests(unittest.TestCase):
         phone.click.assert_not_called()
 
     def test_full_queue_checks_before_report_rewards_and_revalidates_free_slot(self):
-        from daily import Daily
-        from quest import Quest, hunt
+        from game_packs.sgbh.tasks.daily.daily import Daily
+        from game_packs.sgbh.tasks.report.quest import Quest, hunt
 
         now = 0
         def wait(seconds):
@@ -211,12 +211,12 @@ class HomeTests(unittest.TestCase):
         phone, rules, reader = Mock(mode="background"), Mock(), Mock()
         rules.reason.return_value = ""
         policy = replace(current_rules(), main_objectives=(), train_troops=False)
-        with rule_session(policy), patch("quest.time.monotonic", side_effect=lambda: now), \
-                patch("quest.queue_count", side_effect=count) as reads:
+        with rule_session(policy), patch("game_packs.sgbh.tasks.report.quest.time.monotonic", side_effect=lambda: now), \
+                patch("game_packs.sgbh.tasks.report.quest.queue_count", side_effect=count) as reads:
             check_home(self.done, frame, self.tap, self.stop, self.log)
             now = 295
             task = dict(name="流寇", raid3=True, continuous=True)
-            with patch("quest.read_task", side_effect=[[Quest(20,0,1)], [Quest(20,1,1)]]) as scan:
+            with patch("game_packs.sgbh.tasks.report.quest.read_task", side_effect=[[Quest(20,0,1)], [Quest(20,1,1)]]) as scan:
                 hunt(task, phone, rules, self.stop, self.log, frame, lambda *args: True,
                      self.tap, self.assertTrue, reader)
             self.assertEqual(self.tap.call_args_list, [self.help])
@@ -259,7 +259,7 @@ class HomeTests(unittest.TestCase):
         self.tap.assert_not_called()
 
     def test_chat_at_start_returns_to_map_without_input_in_chat(self):
-        from extra_tasks import prepare_start
+        from game_packs.sgbh.tasks.treasure.extra_tasks import prepare_start
         image = chat()
         d = Mock(stop=self.stop)
         d.last = image
@@ -328,7 +328,7 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(self.tap.call_args_list, [call(237,84,1), self.more])
 
     def test_reward_animation_needs_two_fresh_matches_after_dropout(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         blank = np.zeros_like(self.map)
         hint = Mock()
         frames = Mock(side_effect=[self.map, reward(), blank, reward(), reward(), self.done])
@@ -338,14 +338,14 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(verdict([c.args[0] for c in self.log.call_args_list])[0], "有成功记录")
 
     def test_intermittent_reward_never_uses_stale_continue(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         blank = np.zeros_like(self.map)
         self.replay(reward(), blank, reward(), blank, reward(), blank, self.done)
         self.tap.assert_not_called()
         self.assertEqual(verdict([c.args[0] for c in self.log.call_args_list])[0], "待核实")
 
     def test_recovery_cannot_open_fresh_gift_if_reward_is_gone(self):
-        from polling import home_shortcuts
+        from game_packs.sgbh.execution.polling import home_shortcuts
         d = Mock(stop=self.stop, tap=self.tap)
         d.frame.return_value = self.map
         home_shortcuts(d, True, False, existing_reward=reward())
@@ -353,21 +353,21 @@ class HomeTests(unittest.TestCase):
         self.assertIs(d.last, self.map)
 
     def test_welcome_may_hide_the_already_open_gift(self):
-        from quest import control
+        from game_packs.sgbh.tasks.report.quest import control
         overlay=reference("raidwelcome")
         end=self.replay(self.map,self.map,*([overlay]*7),reward(),reward(),self.done)
         self.assertIs(end,self.done)
         self.assertEqual(self.tap.call_args_list,[self.gift,call(*control(overlay,"欢迎"),1),self.more])
 
     def test_late_welcome_after_gift_is_claimed_once(self):
-        from quest import control
+        from game_packs.sgbh.tasks.report.quest import control
         overlay=reference("raidwelcome")
         result=self.replay(self.map,self.map,*([overlay]*7),self.done)
         self.assertIs(result,self.done)
         self.assertEqual(self.tap.call_args_list,[self.gift,call(*control(overlay,"欢迎"),1)])
 
     def test_login_reward_arrives_while_confirming_shortcut(self):
-        from quest import control
+        from game_packs.sgbh.tasks.report.quest import control
         overlay = reference("raidwelcome")
         for initial in (self.map, self.after):
             self.tap.reset_mock()
@@ -411,8 +411,8 @@ class HomeTests(unittest.TestCase):
             after_help[710:774,259:320] = 0
             phone.screen.side_effect = ([ready] if dry else
                 [ready]*8+[reward(),reward(),after_gift,after_gift,after_help,after_help,self.done])
-            with patch("daily.Reader"),patch("quest.read_task",return_value=[]), \
-                    patch("quest.hunt") as hunt:
+            with patch("game_packs.sgbh.tasks.daily.daily.Reader"),patch("game_packs.sgbh.tasks.report.quest.read_task",return_value=[]), \
+                    patch("game_packs.sgbh.tasks.report.quest.hunt") as hunt:
                 run_rogue(dict(raid3=True,continuous=True,scan_only=scan),phone,vision,
                           Mock(),self.stop,self.log,dry)
             if dry:

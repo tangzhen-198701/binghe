@@ -4,12 +4,12 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import mail_rewards as mail
-import polling
-from daily import Pause
-from gameplay import BUILDING_ORDER, MAIL_POLL, current_rules, rule_session
-from plan_settings import poll_options
-from round_audit import inventory, verdict
+from game_packs.sgbh.tasks.daily import mail_rewards as mail
+from game_packs.sgbh.execution import polling
+from game_packs.sgbh.tasks.daily.daily import Pause
+from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, MAIL_POLL, current_rules, rule_session
+from game_packs.sgbh.policies.plan_settings import poll_options
+from game_packs.sgbh.execution.round_audit import inventory, verdict
 
 
 class MailTests(unittest.TestCase):

@@ -9,11 +9,11 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import academy
-import resident
-from gameplay import load_rules, RULES_PATH, save_research_order, rule_session
-from report_goals import parse_goal
-from quest import ReportRetry
+from game_packs.sgbh.tasks.city import academy
+from game_packs.sgbh.tasks.city import resident
+from game_packs.sgbh.policies.gameplay import load_rules, RULES_PATH, save_research_order, rule_session
+from game_packs.sgbh.tasks.report.report_goals import parse_goal
+from game_packs.sgbh.tasks.report.quest import ReportRetry
 
 
 class CityTasks(unittest.TestCase):
@@ -36,7 +36,7 @@ class CityTasks(unittest.TestCase):
                 save_research_order(path, original, order)
             rules = load_rules(path)
             self.assertEqual(rules.research_order, order)
-            with rule_session(rules), patch("academy.examine_tab") as examine, patch("academy._stable",return_value=None):
+            with rule_session(rules), patch("game_packs.sgbh.tasks.city.academy.examine_tab") as examine, patch("game_packs.sgbh.tasks.city.academy._stable",return_value=None):
                 academy.explore(self.task, None, None, refill=True)
                 self.assertEqual([a.args[3] for a in examine.call_args_list],list(order))
 
@@ -45,7 +45,7 @@ class CityTasks(unittest.TestCase):
         for text in ("完成2件居民事件2/2","完成2件居民事件1/3","完成2件居民事件","领取居民献礼3次0/3"):
             self.assertIsNone(parse_goal(text))
 
-    @patch("resident.queue_map",return_value="城内")
+    @patch("game_packs.sgbh.tasks.city.resident.queue_map",return_value="城内")
     def test_notification_alone_is_not_an_event(self, city):
         cv2.circle(self.im,(31,357),8,(0,0,240),-1)
         self.assertIsNone(resident.event_point(self.im))
@@ -69,7 +69,7 @@ class CityTasks(unittest.TestCase):
         self.assertIsNone(resident.first_reply(read,self.im))
 
     def test_reply_rows_with_different_icon_colour_and_self_label(self):
-        from quest import game_sample
+        from game_packs.sgbh.tasks.report.quest import game_sample
         self.im[640:] = (247,255,255)
         self.im[713:757,60:456] = (214,235,244)
         self.im[763:808,60:456] = (214,235,244)
@@ -91,9 +91,9 @@ class CityTasks(unittest.TestCase):
         task.click.side_effect = click
         task.reader.labels.side_effect = lambda im: ([("点击任意处继续",390,810)] if im=="end" else
                                                       [("获得奖励",238,170),("点击继续",238,804)])
-        with patch("resident.event_point", lambda im:(39,390) if im=="city" else None), \
-                patch("resident.first_reply",lambda r,im:((230,737),"第一项") if im=="reply" else None), \
-                patch("resident.queue_map",return_value="城内"), patch("polling.home_shortcuts") as gift:
+        with patch("game_packs.sgbh.tasks.city.resident.event_point", lambda im:(39,390) if im=="city" else None), \
+                patch("game_packs.sgbh.tasks.city.resident.first_reply",lambda r,im:((230,737),"第一项") if im=="reply" else None), \
+                patch("game_packs.sgbh.tasks.city.resident.queue_map",return_value="城内"), patch("game_packs.sgbh.execution.polling.home_shortcuts") as gift:
             resident.city_events(task,daily)
             self.assertEqual(gift.call_count,2)
             self.assertEqual(daily.confirm.call_count,2)
@@ -103,10 +103,10 @@ class CityTasks(unittest.TestCase):
         daily = Mock()
         daily.has_pending.return_value = False
         with rule_session(replace(load_rules(RULES_PATH), home_gift=False)), \
-                patch("resident.finish_event"), patch("resident.queue_map", return_value="城内"), \
-                patch("polling.home_shortcuts") as gift:
+                patch("game_packs.sgbh.tasks.city.resident.finish_event"), patch("game_packs.sgbh.tasks.city.resident.queue_map", return_value="城内"), \
+                patch("game_packs.sgbh.execution.polling.home_shortcuts") as gift:
             for enabled in (None, False, True):
-                with patch("resident.stable_task", side_effect=[(39,390), ((230,737),"第一项"), None]):
+                with patch("game_packs.sgbh.tasks.city.resident.stable_task", side_effect=[(39,390), ((230,737),"第一项"), None]):
                     resident.handle_event(self.task, daily, gift=enabled)
                 self.assertEqual(gift.call_count, int(bool(enabled)))
 
@@ -130,9 +130,9 @@ class CityTasks(unittest.TestCase):
         self.assertIsNone(resident.continuation(reader,self.im))
 
     def test_empty_city_check_is_visible_in_audit(self):
-        from round_audit import verdict
+        from game_packs.sgbh.execution.round_audit import verdict
         self.task.frame.return_value = self.im
-        with patch("resident.queue_map", return_value="城内"):
+        with patch("game_packs.sgbh.tasks.city.resident.queue_map", return_value="城内"):
             self.assertFalse(resident.city_events(self.task, Mock()))
         line = self.task.log.call_args.args[0]
         self.assertEqual(verdict([line])[0], "条件不满足")
@@ -175,8 +175,8 @@ class CityTasks(unittest.TestCase):
             return values.get(box[:2],"烽火厚赏1")
         self.task.reader.read.side_effect = read
         self.task.frame.return_value = self.im
-        with patch("academy.dialog",return_value=("研究",(440,180),(348,636))), \
-                patch("academy.icon",return_value=(238,400)):
+        with patch("game_packs.sgbh.tasks.city.academy.dialog",return_value=("研究",(440,180),(348,636))), \
+                patch("game_packs.sgbh.tasks.city.academy.icon",return_value=(238,400)):
             offer = academy.read_offer(self.task.reader,self.im)
             self.assertEqual(offer.costs[2], ("煤","861.96万","11.77万"))
             self.assertEqual(offer.missing,("六韬图",))
@@ -193,7 +193,7 @@ class CityTasks(unittest.TestCase):
         offer = academy.Offer("青囊之术4",(("木材","4","5"),),("木材",),(348,620))
         ready = replace(offer,costs=(("木材","5","5"),),missing=())
         for outcome in (ready,replace(ready,title="其他科技"),replace(ready,costs=(("木材","8","6"),)),offer):
-            with patch("academy._stable",side_effect=[(238,700),outcome]):
+            with patch("game_packs.sgbh.tasks.city.academy._stable",side_effect=[(238,700),outcome]):
                 self.assertEqual(academy.replenish(self.task,offer),ready if outcome==ready else None)
 
     def test_unknown_research_outcome_keeps_journal(self):
@@ -201,7 +201,7 @@ class CityTasks(unittest.TestCase):
         self.addCleanup(db.close)
         db.execute("CREATE TABLE research_pending(id INTEGER PRIMARY KEY, node TEXT)")
         offer = academy.Offer("青囊之术4",(("铁","4","4"),),(),(348,620))
-        with patch("academy._stable",side_effect=[("研究",None,offer.point),offer,None]):
+        with patch("game_packs.sgbh.tasks.city.academy._stable",side_effect=[("研究",None,offer.point),offer,None]):
             self.assertEqual(academy.try_node(self.task,db,"内政",True),"stop")
         self.assertIsNotNone(db.execute("SELECT node FROM research_pending").fetchone())
         self.task.click.assert_called_once_with(offer.point,1.25)

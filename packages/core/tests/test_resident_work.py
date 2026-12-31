@@ -7,14 +7,14 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-import gameplay
-import polling
-import resident_work as work
-from daily import Pause
-from gameplay import WORK_POLL
-from plan_settings import poll_options
-from quest import game_sample
-from round_audit import inventory, verdict
+from game_packs.sgbh.policies import gameplay
+from game_packs.sgbh.execution import polling
+from game_packs.sgbh.tasks.city import resident_work as work
+from game_packs.sgbh.tasks.daily.daily import Pause
+from game_packs.sgbh.policies.gameplay import WORK_POLL
+from game_packs.sgbh.policies.plan_settings import poll_options
+from game_packs.sgbh.tasks.report.quest import game_sample
+from game_packs.sgbh.execution.round_audit import inventory, verdict
 
 
 def canvas():

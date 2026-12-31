@@ -14,13 +14,13 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(BASE / p) for p in ("apps/desktop", "packages/core", "packages/device")]
 
 
-from daily import Reader
-from desktop_runtime import DesktopExecutor
+from game_packs.sgbh.tasks.daily.daily import Reader
+from sgbh_ui.desktop_runtime import DesktopExecutor
 from device import Vision
-from diagnostics import configure
-from gameplay import TASK_OPTIONS, load_rules, rule_session
-from plan_settings import MAP_OPTIONS, plan_rows, poll_options
-from runner import validate
+from infrastructure.diagnostics import configure
+from game_packs.sgbh.policies.gameplay import TASK_OPTIONS, load_rules, rule_session
+from game_packs.sgbh.policies.plan_settings import MAP_OPTIONS, plan_rows, poll_options
+from game_packs.sgbh.execution.runner import validate
 
 root = BASE / "profiles"
 vision = Vision(root)
@@ -100,10 +100,10 @@ def saved_plan(*, daily_report=False):
 
 def run(*, execute, beacon_first=False, capture_issues=False, include_poll=False, saved_order=False, daily_report=False):
     from browser_connection import BrowserConnection, PageLoading
-    from home_actions import home_session
-    from quest import welcome
-    from town_queue import queue_map
-    from web_ready import reload_map, wait_ready
+    from game_packs.sgbh.navigation.home_actions import home_session
+    from game_packs.sgbh.tasks.report.quest import welcome
+    from game_packs.sgbh.navigation.town_queue import queue_map
+    from game_packs.sgbh.navigation.web_ready import reload_map, wait_ready
 
     if daily_report and (include_poll or beacon_first or saved_order):
         raise ValueError("两组单轮实测不能和其他顺序或轮询选项混用")

@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from cultivation import Preferences, load_preferences
+from game_packs.sgbh.policies.cultivation import Preferences, load_preferences
 
 
 class CultivationTests(unittest.TestCase):

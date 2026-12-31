@@ -3,8 +3,8 @@ import unittest
 import cv2
 import numpy as np
 
-from gear_icons import close_corner, red_button, red_slots
-from quest import reference
+from game_packs.sgbh.vision.gear_icons import close_corner, red_button, red_slots
+from game_packs.sgbh.tasks.report.quest import reference
 
 
 def badge(image, x, y):

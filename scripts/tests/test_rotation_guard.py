@@ -19,7 +19,7 @@ class RotationGuard(unittest.TestCase):
         self.profile = self.directory / "IceAgeAutoCompanion" / "Chrome" / "Default"
         self.connect = self.enterContext(patch("browser_connection.BrowserConnection"))
         self.connect.return_value.mode = "background"
-        self.ready = self.enterContext(patch("web_ready.wait_ready"))
+        self.ready = self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready"))
         self.plan = list(live.TASK_OPTIONS.items())
         task = dict(name="贼寇", enabled=True, raid3=True, paid=True, interval=1)
         self.enterContext(patch.object(live, "saved_plan", return_value=(live.load_rules(),task,self.plan)))
@@ -64,7 +64,7 @@ class RotationGuard(unittest.TestCase):
         browser.latest_frame = None
         browser.request.return_value = "画布未就绪"
         self.ready.side_effect = PageLoading("未就绪")
-        with patch("web_ready.reload_map", side_effect=PageLoading("仍未就绪")) as reload, \
+        with patch("game_packs.sgbh.navigation.web_ready.reload_map", side_effect=PageLoading("仍未就绪")) as reload, \
                 patch.object(live.DesktopExecutor, "execute_plan") as execute:
             with self.assertRaises(PageLoading):
                 live.run(execute=False)
@@ -90,12 +90,12 @@ class RotationGuard(unittest.TestCase):
         live.saved_plan.return_value = (live.replace(policy, repeat_task_plan=False),task,
                                         [("每日任务", ("每日必做",)),("任务奏报",())])
         self.enterContext(patch.object(live.DesktopExecutor, "daily_session"))
-        self.enterContext(patch("extra_tasks.prepare_start"))
+        self.enterContext(patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"))
         actions = []
         self.enterContext(patch.object(live.DesktopExecutor, "daily_step",
                                       side_effect=lambda *a,**k: actions.append(a[2])))
-        self.enterContext(patch("runner.cycle",side_effect=lambda *a: actions.append("任务奏报")))
-        with patch("runner._wait_between_reports",return_value=True) as wait:
+        self.enterContext(patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *a: actions.append("任务奏报")))
+        with patch("game_packs.sgbh.execution.runner._wait_between_reports",return_value=True) as wait:
             live.run(execute=True,daily_report=True)
         self.assertEqual(actions,[("每日必做",),"任务奏报"])
         wait.assert_not_called()
@@ -104,13 +104,13 @@ class RotationGuard(unittest.TestCase):
     def test_stop_before_second_daily_action(self):
         self.profile.mkdir(parents=True)
         self.enterContext(patch.object(live.DesktopExecutor, "daily_session"))
-        self.enterContext(patch("extra_tasks.prepare_start"))
+        self.enterContext(patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"))
         actions = []
         for method, name in zip(("daily","caravan","treasure","beacon"), live.TASK_OPTIONS):
             self.enterContext(patch.object(live.DesktopExecutor, method + "_step",
                                            side_effect=lambda *args,n=name,**kwargs: actions.append(n)))
-        self.enterContext(patch("runner.cycle", side_effect=lambda *args: actions.append("任务奏报")))
-        with patch("runner._wait_between_reports",side_effect=[False,True]) as wait:
+        self.enterContext(patch("game_packs.sgbh.execution.runner.cycle", side_effect=lambda *args: actions.append("任务奏报")))
+        with patch("game_packs.sgbh.execution.runner._wait_between_reports",side_effect=[False,True]) as wait:
             live.run(execute=True)
         self.assertEqual(actions, list(live.TASK_OPTIONS))
         self.assertEqual(wait.call_count, 1)
@@ -132,17 +132,17 @@ class RotationGuard(unittest.TestCase):
         self.profile.mkdir(parents=True)
         actions = []
         self.enterContext(patch.object(live.DesktopExecutor, "daily_session"))
-        self.enterContext(patch("extra_tasks.prepare_start"))
+        self.enterContext(patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"))
         for method, name in zip(("daily","caravan","treasure","beacon"), live.TASK_OPTIONS):
             self.enterContext(patch.object(live.DesktopExecutor, method + "_step",
                                            side_effect=lambda *args,n=name,**kwargs: actions.append(n)))
-        self.enterContext(patch("runner.cycle",side_effect=lambda *args: actions.append("任务奏报")))
+        self.enterContext(patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *args: actions.append("任务奏报")))
         self.enterContext(patch.object(live.DesktopExecutor,"polling_step",side_effect=lambda *args: actions.append("轮询任务")))
-        with patch("runner.PollTimer.standalone", lambda timer: timer.callback()):
+        with patch("game_packs.sgbh.execution.runner.PollTimer.standalone", lambda timer: timer.callback()):
             live.run(execute=True, include_poll=True)
         self.assertEqual(actions, ["每日任务","商队","烽火台","寻宝","任务奏报","轮询任务"])
         actions.clear()
-        with patch("runner.PollTimer.standalone", lambda timer: timer.callback()):
+        with patch("game_packs.sgbh.execution.runner.PollTimer.standalone", lambda timer: timer.callback()):
             live.run(execute=True, include_poll=True, saved_order=True)
         self.assertEqual(actions, [name for name, _ in self.plan] + ["轮询任务"])
 
@@ -151,12 +151,12 @@ class RotationGuard(unittest.TestCase):
         original = self.plan.copy()
         actions = []
         self.enterContext(patch.object(live.DesktopExecutor, "daily_session"))
-        self.enterContext(patch("extra_tasks.prepare_start"))
+        self.enterContext(patch("game_packs.sgbh.tasks.treasure.extra_tasks.prepare_start"))
         for method, name in zip(("daily","caravan","treasure","beacon"), live.TASK_OPTIONS):
             self.enterContext(patch.object(live.DesktopExecutor, method + "_step",
                                            side_effect=lambda *args,n=name,**kwargs: actions.append(n)))
-        self.enterContext(patch("runner.cycle",side_effect=lambda *args: actions.append("任务奏报")))
-        with patch("runner._wait_between_reports",side_effect=[False,True]):
+        self.enterContext(patch("game_packs.sgbh.execution.runner.cycle",side_effect=lambda *args: actions.append("任务奏报")))
+        with patch("game_packs.sgbh.execution.runner._wait_between_reports",side_effect=[False,True]):
             live.run(execute=True, beacon_first=True)
         self.assertEqual(actions, ["烽火台","每日任务","商队","寻宝","任务奏报"])
         self.assertEqual(self.plan, original)

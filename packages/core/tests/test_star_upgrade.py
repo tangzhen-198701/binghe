@@ -3,9 +3,9 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 import numpy as np
 
-import star_upgrade as star
-from main_task import MainTask
-from quest import reference, ReportRetry
+from game_packs.sgbh.tasks.hero import star_upgrade as star
+from game_packs.sgbh.tasks.report.main_task import MainTask
+from game_packs.sgbh.tasks.report.quest import reference, ReportRetry
 
 
 def rays(im, centers, y, n):
@@ -40,7 +40,7 @@ class Stars(TestCase):
         self.value = "4/45"
         self.reader.read.side_effect = lambda im,box,s,*args: self.value if box[0] == 185 else "升星"
         self.reader.labels.return_value = [("兑换",60,712),("1",90,690)]
-        self.enterContext(patch("star_upgrade.is_hero",return_value=True))
+        self.enterContext(patch("game_packs.sgbh.tasks.hero.star_upgrade.is_hero",return_value=True))
 
     def test_five_segments_per_star(self):
         for n in range(26):
@@ -123,10 +123,10 @@ class Stars(TestCase):
         task.priority = ("貂蝉","赵云")
         cards = {"貂蝉":(60,142),"赵云":(180,142)}
         task.hero_card = lambda name,allow_menu:cards[name]
-        with patch("star_upgrade.is_roster", side_effect=lambda r,im: im is roster), \
-             patch("star_upgrade.portrait",side_effect=lambda im,n:cards[n]), \
-             patch("main_task.building_icon",return_value=None), \
-             patch("main_task.icon",side_effect=lambda im,k: (64,805) if k=="return" and im is not home else None):
+        with patch("game_packs.sgbh.tasks.hero.star_upgrade.is_roster", side_effect=lambda r,im: im is roster), \
+             patch("game_packs.sgbh.tasks.hero.star_upgrade.portrait",side_effect=lambda im,n:cards[n]), \
+             patch("game_packs.sgbh.tasks.report.main_task.building_icon",return_value=None), \
+             patch("game_packs.sgbh.tasks.report.main_task.icon",side_effect=lambda im,k: (64,805) if k=="return" and im is not home else None):
             star.promote(task,self.daily,4)
             task.leave()
         self.assertIs(self.screen,home)
@@ -135,7 +135,7 @@ class Stars(TestCase):
         self.daily.record.assert_not_called()
 
     def test_guided_slot_without_name_verifies_result_on_same_detail(self):
-        import guided_star
+        from game_packs.sgbh.tasks.hero import guided_star
         self.value = "46/45"
         before, after = detail(16), detail(17)
         before[146:229,36:70] = np.random.default_rng(9).integers(0,256,(83,34,3),np.uint8)
@@ -151,7 +151,7 @@ class Stars(TestCase):
         self.daily.confirm.assert_called_once()
 
     def test_direct_equal_is_skipped_but_exact_exchange_may_submit(self):
-        import guided_star
+        from game_packs.sgbh.tasks.hero import guided_star
         task = Mock(reader=self.reader)
         before = detail(16)
         for owned in (45,40,46):

@@ -7,38 +7,38 @@ from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
-from daily import Daily, Pause, Reader, arena_result, run
-from daily_policy import amount, can_buy, can_fight, next_troops, queue_delay, search_levels
+from game_packs.sgbh.tasks.daily.daily import Daily, Pause, Reader, arena_result, run
+from game_packs.sgbh.policies.daily_policy import amount, can_buy, can_fight, next_troops, queue_delay, search_levels
 
 
 class DailyPolicyTests(unittest.TestCase):
     def test_daily_includes_building_in_shared_report_objectives(self):
-        from daily import daily_objectives
-        from gameplay import current_rules
+        from game_packs.sgbh.tasks.daily.daily import daily_objectives
+        from game_packs.sgbh.policies.gameplay import current_rules
         d = Mock(queue_database=":memory:")
         d.menu.return_value = True
         d.scan.return_value = {"每日任务": (220,)}
-        with patch("quest.read_task",return_value=[]) as scan:
+        with patch("game_packs.sgbh.tasks.report.quest.read_task",return_value=[]) as scan:
             daily_objectives(d,current_rules())
         task = scan.call_args.kwargs["main"]
         self.assertIn("建筑",task.policy.main_objectives)
         d.tap.assert_called_once_with(200,260,3)
 
     def test_resource_heading_resampled_with_selected_pointer(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         d = Daily.__new__(Daily)
         d.refs = {61:reference("daily/61")}
         d.last = cv2.resize(cv2.resize(d.refs[61],(721,1280)),(476,846),interpolation=cv2.INTER_AREA)
         d.last[674:679] = 0
         d.last[674:679,189:200] = (180,215,240)
-        with patch("quest.match_icon",return_value=None):
+        with patch("game_packs.sgbh.tasks.report.quest.match_icon",return_value=None):
             self.assertTrue(d.selected_resource("农舍"))
             self.assertFalse(d.selected_resource("伐木场"))
             d.last[468:517] = 0
             self.assertFalse(d.selected_resource("农舍"))
 
     def test_gather_count_title_with_progress(self):
-        from daily import GATHER_COUNT
+        from game_packs.sgbh.tasks.daily.daily import GATHER_COUNT
         for text in ("采集4次", "采集4次0/4", "采集12次12/12"):
             self.assertIsNotNone(GATHER_COUNT.fullmatch(text))
         for text in ("采集4次0/5", "采集4次0/", "采集250000单位的木材0/250000"):
@@ -78,21 +78,21 @@ class DailyPolicyTests(unittest.TestCase):
 
 class GatheringListTests(unittest.TestCase):
     def test_missing_search_defers_without_sending(self):
-        from daily import GatherUnavailable
-        from quest import ReportRetry
+        from game_packs.sgbh.tasks.daily.daily import GatherUnavailable
+        from game_packs.sgbh.tasks.report.quest import ReportRetry
         d = self.daily
         d.handoff = True
         d.browser = Mock(mode="background")
         d.home = Mock(return_value=True)
         d.gather_slot = Mock(side_effect=AssertionError("unexpected queue check"))
         d.leave_resource = Mock()
-        with patch("quest.enter_world"), patch("quest.open_search",side_effect=ReportRetry("未找到搜索入口")), self.assertRaises(GatherUnavailable):
+        with patch("game_packs.sgbh.tasks.report.quest.enter_world"), patch("game_packs.sgbh.tasks.report.quest.open_search",side_effect=ReportRetry("未找到搜索入口")), self.assertRaises(GatherUnavailable):
             d.gather("农舍")
         d.leave_resource.assert_called_once_with(None)
         d.tap.assert_not_called()
 
     def test_resource_search_rechecks_the_level_before_using_the_common_button(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         d = self.daily
         d.last = reference("raid7").copy()
         d.refs[61] = self.page(220)
@@ -150,7 +150,7 @@ class GatheringListTests(unittest.TestCase):
     def test_gathering_uses_same_world_and_queue_checks_as_report(self):
         d = self.daily
         d.hit = Mock(return_value=False)
-        with patch("quest.town_button", return_value=True):
+        with patch("game_packs.sgbh.tasks.report.quest.town_button", return_value=True):
             self.assertTrue(d.home())
         d.reader.read.side_effect = ["一2/3", "2/3", "00:05:00", "00:04:00"]
         self.assertEqual(d.queues(), (2, 0))
@@ -209,7 +209,7 @@ class GatheringListTests(unittest.TestCase):
         d.tap.assert_not_called()
 
     def test_short_label_is_for_logs_only(self):
-        from report_goals import scan_label
+        from game_packs.sgbh.tasks.report.report_goals import scan_label
         reader = self.daily.reader
         reader.read.side_effect = ["每日登录","每日登录","每日登录","日登录"]
         self.assertEqual(scan_label(reader,self.daily.last,"",584),"每日登录")
@@ -235,9 +235,9 @@ class GatheringListTests(unittest.TestCase):
         d.home = d.in_city = Mock(return_value=True)
         d.menu = lambda: d.tap.call_count == 2
         d.frame.return_value = d.last
-        with patch("map_controls.daily_point", return_value=(30,455)), \
-             patch("quest.welcome", side_effect=[True,True,False]), \
-             patch("quest.control", return_value=(236,659)):
+        with patch("game_packs.sgbh.vision.map_controls.daily_point", return_value=(30,455)), \
+             patch("game_packs.sgbh.tasks.report.quest.welcome", side_effect=[True,True,False]), \
+             patch("game_packs.sgbh.tasks.report.quest.control", return_value=(236,659)):
             d.open_menu()
         self.assertEqual(d.tap.call_args_list,[call(236,659,3),call(30,455)])
 
@@ -246,7 +246,7 @@ class GatheringListTests(unittest.TestCase):
         d.home = d.in_city = Mock(return_value=True)
         d.menu = lambda: d.tap.call_count == 2
         d.frame.return_value = d.last
-        with patch("map_controls.daily_point", return_value=(30,455)):
+        with patch("game_packs.sgbh.vision.map_controls.daily_point", return_value=(30,455)):
             d.open_menu()
         self.assertEqual(d.tap.call_count,2)
 
@@ -299,7 +299,7 @@ class GatheringListTests(unittest.TestCase):
 
     def test_daily_uses_configured_scroll_limit(self):
         from dataclasses import replace
-        from gameplay import current_rules,rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules,rule_session
         d = self.daily
         d.frame.side_effect = [self.page(201),self.page(220)] * 8
         d.reader.read.return_value = "日常任务"
@@ -321,7 +321,7 @@ class GatheringListTests(unittest.TestCase):
 
 class GatherExitTests(unittest.TestCase):
     def test_retry_only_when_daily_title_and_close_stay_visible(self):
-        from daily import leave_gather_list
+        from game_packs.sgbh.tasks.daily.daily import leave_gather_list
         for title, expected in [("日常任务",2),("其他界面",1)]:
             d = Mock()
             d.menu.return_value = False
@@ -331,7 +331,7 @@ class GatherExitTests(unittest.TestCase):
             self.assertEqual(d.guarded.call_count,expected)
 
     def test_unknown_exit_never_dispatches_or_repeats_close(self):
-        from daily import leave_gather_list
+        from game_packs.sgbh.tasks.daily.daily import leave_gather_list
         d = Mock()
         d.menu.return_value = d.home.return_value = d.hit.return_value = False
         with self.assertRaisesRegex(Pause,"未确认返回地图"):
@@ -342,9 +342,9 @@ class GatherExitTests(unittest.TestCase):
 
 class DailyCardTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("web_ready.wait_ready"))
-        self.enterContext(patch("home_actions.daily_entry"))
-        self.leave = self.enterContext(patch("daily.leave_daily"))
+        self.enterContext(patch("game_packs.sgbh.navigation.web_ready.wait_ready"))
+        self.enterContext(patch("game_packs.sgbh.navigation.home_actions.daily_entry"))
+        self.leave = self.enterContext(patch("game_packs.sgbh.tasks.daily.daily.leave_daily"))
         d = self.d = Mock(stop=None)
         d.last = np.zeros((846,476,3),dtype=np.uint8)
         d.in_city.return_value = False
@@ -354,7 +354,7 @@ class DailyCardTests(unittest.TestCase):
         d.visible_cards.return_value = {"每日任务": (351, True), "演武场": (559, False)}
 
     def test_arena_precedes_gather_even_when_panel_times_out(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         d = self.d
         # Replay the two offsets with a completed daily card and no arena stamp.
         template = reference("daily/2")
@@ -376,7 +376,7 @@ class DailyCardTests(unittest.TestCase):
         d.browser.request.assert_not_called()
 
     def test_daily_cards_follow_horizontal_rounding(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         template = reference("daily/2")
         self.d.refs = {2:template}
         for dx in (-2,1,2):
@@ -405,7 +405,7 @@ class DailyCardTests(unittest.TestCase):
 
 class ArenaTests(unittest.TestCase):
     def setUp(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         self.d = Mock(spec=Daily)
         self.d.refs = {10: reference("daily/10")}
         self.d.pending_battle.return_value = False
@@ -456,7 +456,7 @@ class ArenaTests(unittest.TestCase):
                 d.check_free_arena()
 
     def test_count_change_or_disabled_button_prevents_selection(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         d = self.d
         for count, image in [(4,7),(5,11)]:
             d.last = reference(f"daily/{image}")
@@ -495,7 +495,7 @@ class ArenaTests(unittest.TestCase):
         self.d.tap.assert_not_called()
 
     def test_weak_arena_template_requires_blue_button_and_two_exact_labels(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         for label,expected in (("购买",False),("切磋",True)):
             d=self.d
             d.last=reference("daily/7")
@@ -517,7 +517,7 @@ class ArenaTests(unittest.TestCase):
         d.home.return_value = d.menu.return_value = False
         d.arena_page.return_value = "演武场"
         d.arena_list.side_effect = [False, False, True]
-        with patch("web_ready.wait_ready"), patch("daily.arena_result", return_value=False):
+        with patch("game_packs.sgbh.navigation.web_ready.wait_ready"), patch("game_packs.sgbh.tasks.daily.daily.arena_result", return_value=False):
             run(d, True, ["演武场"])
             d.tap.assert_not_called()
             d.fight.assert_not_called()
@@ -532,7 +532,7 @@ class ArenaTests(unittest.TestCase):
         d.log = Mock()
         d.home.return_value = d.menu.return_value = False
         d.arena_list.return_value = True
-        with patch("web_ready.wait_ready"):
+        with patch("game_packs.sgbh.navigation.web_ready.wait_ready"):
             run(d, True, ["演武场"])
             d.fight.assert_not_called()
             run(d, False, ["演武场"])
@@ -552,7 +552,7 @@ class ArenaTests(unittest.TestCase):
 
 class ReportArenaTests(unittest.TestCase):
     def test_small_arena_label_requires_list_and_matching_counts(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         class Frame(np.ndarray):
             pass
         d = Daily.__new__(Daily)
@@ -573,7 +573,7 @@ class ReportArenaTests(unittest.TestCase):
             d.check_free_arena()
 
     def test_scaled_arena_entry_and_list(self):
-        from daily import open_arena_list
+        from game_packs.sgbh.tasks.daily.daily import open_arena_list
         d = self.d
         def scaled(n):
             small = cv2.resize(d.refs[n], (279,496), interpolation=cv2.INTER_AREA)
@@ -597,7 +597,7 @@ class ReportArenaTests(unittest.TestCase):
         self.assertIs(d.last, opponents)
 
     def test_arena_entry_does_not_click_overlay_or_retry_input(self):
-        from daily import open_arena_list
+        from game_packs.sgbh.tasks.daily.daily import open_arena_list
         d = self.d
         d.arena_frame = Mock()
         d.tap = Mock()
@@ -613,7 +613,7 @@ class ReportArenaTests(unittest.TestCase):
         d.tap.assert_called_once_with(350,805,3)
 
     def setUp(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         directory = Path(self.enterContext(TemporaryDirectory()))
         d = self.d = Daily(Mock(), Mock(), directory, log=Mock())
         self.addCleanup(d.db.close)
@@ -669,7 +669,7 @@ class ReportArenaTests(unittest.TestCase):
         d.browser.click.side_effect = click
 
     def test_daily_uses_five_free_attempts_and_leaves_only_after_zero(self):
-        from daily import run_daily_arena
+        from game_packs.sgbh.tasks.daily.daily import run_daily_arena
         d = self.d
         d.scan = Mock(return_value={"演武场":(559,False)})
         d.menu = Mock(return_value=False)
@@ -680,7 +680,7 @@ class ReportArenaTests(unittest.TestCase):
             (2,[2374000,2380000,2373000,2600000,2700000]),8,10,
             (1,[682000,2700000,2374000,2547000,1619000]),8,10,
             (0,[]),6,15)
-        with patch("town_queue.queue_map",side_effect=lambda im: im is d.refs[15]):
+        with patch("game_packs.sgbh.navigation.town_queue.queue_map",side_effect=lambda im: im is d.refs[15]):
             run_daily_arena(d,resume_gather=True)
         self.assertEqual(self.remaining,[5,4,3,2,1,0])
         self.assertEqual([y for x,y in self.clicks if x==392],[553,468,298,383,213])
@@ -737,7 +737,7 @@ class ReportArenaTests(unittest.TestCase):
 
     def test_daily_can_stop_after_one_or_when_no_safe_opponent_remains(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         for enabled in (False,True):
             self.clicks.clear()
             self.daily_sequence((5,[250000]*5),8,10,(4,[2374000]*5))
@@ -751,8 +751,8 @@ class ReportArenaTests(unittest.TestCase):
 
     def test_report_threshold_tracks_only_this_confirmed_goal_today(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
-        from report_goals import parse_goal
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
+        from game_packs.sgbh.tasks.report.report_goals import parse_goal
         goal = parse_goal("演武场胜利130场121/130")
         target = ("支线任务", goal)
         d = self.d
@@ -806,7 +806,7 @@ class ReportArenaTests(unittest.TestCase):
         self.d.log.assert_any_call("演武场 · 切磋记录核实本场胜利")
 
     def test_interrupted_report_rechecks_history_without_starting_again(self):
-        from report_goals import parse_goal
+        from game_packs.sgbh.tasks.report.report_goals import parse_goal
         target = ("日常任务",parse_goal("演武场挑战3场0/3"))
         self.history_screen()
         with self.assertRaisesRegex(Pause, "战斗结果未确认"):
@@ -867,7 +867,7 @@ class ReportArenaTests(unittest.TestCase):
 
     def test_no_refresh_when_policy_disallows_it(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         self.d.reader.arena_power.side_effect = [2200000]+[2400000]*5
         with rule_session(replace(current_rules(),arena_free_refresh_limit=0)):
             self.assertFalse(self.replay(7,6,15))
@@ -927,7 +927,7 @@ class ReportArenaTests(unittest.TestCase):
 
     def test_retry_disabled_does_not_resubmit_battle_or_exit(self):
         from dataclasses import replace
-        from gameplay import current_rules, rule_session
+        from game_packs.sgbh.policies.gameplay import current_rules, rule_session
         with rule_session(replace(current_rules(), arena_exit_retries=0)):
             with self.assertRaisesRegex(Pause, "结算页未关闭"):
                 self.replay(7,8,10,10)
@@ -956,7 +956,7 @@ class ReportArenaTests(unittest.TestCase):
         d = self.d
         d.last = d.refs[10]
         d.record("切磋")
-        with patch("web_ready.wait_ready"), patch.object(d,"report_arena") as arena:
+        with patch("game_packs.sgbh.navigation.web_ready.wait_ready"), patch.object(d,"report_arena") as arena:
             run(d, True, ["演武场"])
             arena.assert_not_called()
             self.assertTrue(d.pending_battle())
@@ -978,7 +978,7 @@ class ReaderTests(unittest.TestCase):
         spawn.assert_not_called()
 
     def test_arena_recognizes_decimal_and_whole_wan_in_separate_rows(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         image = reference("daily/7")
         self.reader.read = Mock(side_effect=["2146万","214·6万","214,6万"])
         self.assertEqual(self.reader.arena_power(image,None),2146000)
@@ -989,7 +989,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.arena_power(image,4),481000)
 
     def test_small_opponent_rechecks_preserve_decimal_and_unit(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         class Frame(np.ndarray):
             pass
         im = reference("daily/7").copy().view(Frame)
@@ -1001,7 +1001,7 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(self.reader.arena_power(im,4))
 
     def test_arena_rejects_lost_digits_or_unit_and_conflicting_powers(self):
-        from quest import reference
+        from game_packs.sgbh.tasks.report.quest import reference
         image = reference("daily/7")
         for raw in ("2146万","14.6万","214.6","2146","1218",""):
             with self.subTest(raw=raw):
@@ -1030,7 +1030,7 @@ class ReaderTests(unittest.TestCase):
     def test_transient_failure_rebuilds_engine_and_retries_read_only(self):
         self.reader.engine = Mock()
         self.reader.recognize = Mock(side_effect=[OSError("RPC failed"), "日常任务"])
-        with patch("daily.time.sleep") as wait, self.assertLogs("ice", level="ERROR"):
+        with patch("game_packs.sgbh.tasks.daily.daily.time.sleep") as wait, self.assertLogs("ice", level="ERROR"):
             self.assertEqual(self.reader.read(self.frame, self.box, 1), "日常任务")
         self.assertIsNone(self.reader.engine)
         self.assertEqual(self.reader.recognize.call_count, 2)
@@ -1039,7 +1039,7 @@ class ReaderTests(unittest.TestCase):
     def test_persistent_failure_stops_with_original_error(self):
         error = OSError("RPC unavailable 0x800706BA")
         self.reader.recognize = Mock(side_effect=error)
-        with patch("daily.time.sleep"), self.assertLogs("ice", level="ERROR") as logs:
+        with patch("game_packs.sgbh.tasks.daily.daily.time.sleep"), self.assertLogs("ice", level="ERROR") as logs:
             with self.assertRaisesRegex(Pause, "连续失败 3 次.*0x800706BA") as raised:
                 self.reader.read(self.frame, self.box, 1)
         self.assertIs(raised.exception.__cause__, error)
@@ -1050,7 +1050,7 @@ class ReaderTests(unittest.TestCase):
     def test_drawer_label_retry_retains_same_pixels_and_positions(self):
         labels = [("出征队列2/3", 55, 140)]
         self.reader.recognize = Mock(side_effect=[OSError("RPC unavailable"), labels])
-        with patch("daily.time.sleep"), self.assertLogs("ice",level="ERROR"):
+        with patch("game_packs.sgbh.tasks.daily.daily.time.sleep"), self.assertLogs("ice",level="ERROR"):
             self.assertEqual(self.reader.labels(self.frame), labels)
         first, second = self.reader.recognize.call_args_list
         self.assertIs(first.args[0], second.args[0])
@@ -1059,7 +1059,7 @@ class ReaderTests(unittest.TestCase):
 
     def test_configuration_failure_is_not_retried(self):
         self.reader.recognize = Mock(side_effect=Pause("中文 OCR 语言包缺失"))
-        with patch("daily.time.sleep") as wait:
+        with patch("game_packs.sgbh.tasks.daily.daily.time.sleep") as wait:
             with self.assertRaisesRegex(Pause, "语言包"):
                 self.reader.read(self.frame, self.box, 1)
         self.reader.recognize.assert_called_once()
@@ -1118,7 +1118,7 @@ class ReaderTests(unittest.TestCase):
 
 
     def test_native_ocr_uses_same_frame_and_maps_label_positions(self):
-        from daily import text_pixels
+        from game_packs.sgbh.tasks.daily.daily import text_pixels
         class Frame(np.ndarray):
             pass
         frame = np.zeros((846,476,3),np.uint8).view(Frame)

@@ -5,8 +5,8 @@ from contextlib import closing
 
 sys.path[:0] = ["packages/core", "packages/device"]
 from browser_connection import BrowserConnection
-from daily import Daily, Reader, Pause, run
-from gameplay import load_rules, rule_session
+from game_packs.sgbh.tasks.daily.daily import Daily, Reader, Pause, run
+from game_packs.sgbh.policies.gameplay import load_rules, rule_session
 
 
 if __name__ == "__main__":

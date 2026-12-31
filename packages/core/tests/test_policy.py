@@ -1,7 +1,7 @@
 import unittest
 
-from engine import Rules, in_window
-from runner import validate
+from game_packs.sgbh.execution.engine import Rules, in_window
+from game_packs.sgbh.execution.runner import validate
 
 
 class Policy(unittest.TestCase):

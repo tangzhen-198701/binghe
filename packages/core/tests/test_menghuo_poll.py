@@ -3,11 +3,11 @@ from dataclasses import replace
 from unittest.mock import Mock, patch, call
 import numpy as np
 
-from gameplay import BUILDING_ORDER, MENGHUO_POLL, current_rules, rule_session
-from plan_settings import poll_options
-from quest import ReportRetry, game_sample
-from round_audit import inventory, verdict
-import menghuo_poll as m
+from game_packs.sgbh.policies.gameplay import BUILDING_ORDER, MENGHUO_POLL, current_rules, rule_session
+from game_packs.sgbh.policies.plan_settings import poll_options
+from game_packs.sgbh.tasks.report.quest import ReportRetry, game_sample
+from game_packs.sgbh.execution.round_audit import inventory, verdict
+from game_packs.sgbh.tasks.events import menghuo_poll as m
 
 
 class PollTests(unittest.TestCase):
@@ -132,7 +132,7 @@ class PollTests(unittest.TestCase):
             send.assert_called_once()
 
     def test_poll_scheduler_selection(self):
-        import polling
+        from game_packs.sgbh.execution import polling
         self.d.day = "2026-12-26"
         config = dict(items=[MENGHUO_POLL], order=BUILDING_ORDER, alliance=False)
         with patch.multiple(polling,queue_map=lambda *_:"城内", _collapse=lambda *_:None,

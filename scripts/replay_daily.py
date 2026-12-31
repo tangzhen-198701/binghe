@@ -58,8 +58,8 @@ class ViewportReplay(TemplateReplay):
 
 Replay = ViewportReplay if "--viewport" in sys.argv else TemplateReplay
 
-with closing(Reader()) as reader, patch("daily.time.sleep"), patch(
-        "daily.sqlite3.connect",return_value=sqlite3.connect(":memory:",isolation_level=None)):
+with closing(Reader()) as reader, patch("game_packs.sgbh.tasks.daily.daily.time.sleep"), patch(
+        "game_packs.sgbh.tasks.daily.daily.sqlite3.connect",return_value=sqlite3.connect(":memory:",isolation_level=None)):
     d = Daily(Replay([15,2,17,17,18,19]),reader)
     run(d,True)
     assert d.home()

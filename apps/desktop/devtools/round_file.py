@@ -49,7 +49,7 @@ summary{{cursor:pointer;font-weight:bold}} details{{margin-top:2em}} pre{{backgr
 def write_report(report, rows, *, key=None, label=""):
     directory = desktop() / "冰河时代日志"
     if key:
-        from rotation import account_key
+        from scheduler.rotation import account_key
         directory /= account_key(key)
     directory.mkdir(parents=True, exist_ok=True)
     content = render(report, rows, f"{key} {label}".strip() if key else "")

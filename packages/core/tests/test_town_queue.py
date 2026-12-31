@@ -4,8 +4,8 @@ from unittest.mock import Mock, call
 import cv2
 import numpy as np
 
-from quest import reference
-from town_queue import _read_panel, drawer_handle, is_drawer_open, scan_town_queues
+from game_packs.sgbh.tasks.report.quest import reference
+from game_packs.sgbh.navigation.town_queue import _read_panel, drawer_handle, is_drawer_open, scan_town_queues
 
 
 class TownQueueTests(unittest.TestCase):
