@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 import queue
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
@@ -52,7 +53,10 @@ class ShadowPage(tk.Frame):
         self.forget.config(padx=6)
         self.forget.pack(side="left", padx=(4,0))
         self.live = button(left, "选择浏览器窗口", self.pick_window, True)
-        self.live.pack(fill="x", padx=12, pady=6)
+        if sys.platform == "win32":
+            self.live.pack(fill="x", padx=12, pady=6)
+        else:
+            tk.Label(left, text="请用本地 PNG 回放", bg="white", fg=SUB).pack(pady=6)
         files = tk.Frame(left, bg="white")
         files.pack(fill="x", padx=12)
         self.load = button(files, "PNG 回放", lambda: self.pick(False))

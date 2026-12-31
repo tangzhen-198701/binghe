@@ -40,7 +40,9 @@ function run(bin,args,env=process.env,recovered=false){
   if(child.error) throw child.error
   if(child.status!==0) process.exit(child.status??1)
 }
-if(action==='setup'){
+if(action==='setup' && process.platform==='darwin'){
+  run('/bin/bash',[resolve(root,'scripts/macos.sh'),'setup'])
+}else if(action==='setup'){
   if(!existsSync(python)) run('python',['-m','venv',resolve(root,'.venv')])
   run(python,['-m','pip','install','-r',resolve(root,'requirements.txt')])
 }else{

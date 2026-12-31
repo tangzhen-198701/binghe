@@ -42,6 +42,9 @@ def text(parent, content="", size=14, *, bold=False, color=INK, **kwargs):
 
 
 def button(parent, caption, command, primary=False):
+    # Aqua draws its own button background, even for flat Tk buttons.
+    if sys.platform == "darwin":
+        primary = False
     return tk.Button(parent, text=caption, command=command, font=font(14, True),
                      bg=BLUE if primary else LIGHT, fg=WHITE if primary else BLUE,
                      activebackground="#1748B5" if primary else "#DBE8FF",

@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from infrastructure.ocr import WindowsOCR
+from infrastructure.ocr import SystemOCR
 from game_packs.sgbh.execution.errors import Pause
 from game_packs.sgbh.policies.daily_policy import amount
 
@@ -34,7 +34,7 @@ def arena_power_text(value):
     return f"{value/10000:.4f}".rstrip("0").rstrip(".") + "万"
 
 
-class Reader(WindowsOCR):
+class Reader(SystemOCR):
     """Calibrated SGBH view, currency and arena readings."""
     error_type = Pause
 

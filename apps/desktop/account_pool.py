@@ -30,17 +30,22 @@ def recent_log(key):
 
 
 def profile(key):
+    if sys.platform == "darwin":
+        return chrome_directory(Path.home() / "Library/Application Support", key)
     return chrome_directory(os.environ.get("LOCALAPPDATA", ""), key)
 
 
 def open_account(key):
     from sgbh_adapter import GAME_URL
-    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        if not os.environ.get(name):
-            continue
-        chrome = Path(os.environ[name]) / "Google/Chrome/Application/chrome.exe"
+    directory = profile(key)
+    if sys.platform == "darwin":
+        candidates = [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    else:
+        candidates = [Path(os.environ[name]) / "Google/Chrome/Application/chrome.exe"
+                      for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if os.environ.get(name)]
+    for chrome in candidates:
         if chrome.is_file():
-            subprocess.Popen([str(chrome), "--user-data-dir=" + str(profile(key)),
+            subprocess.Popen([str(chrome), "--user-data-dir=" + str(directory),
                               "--no-first-run", "--no-default-browser-check",
                               GAME_URL])
             return

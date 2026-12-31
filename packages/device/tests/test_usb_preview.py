@@ -1,3 +1,4 @@
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
@@ -19,6 +20,15 @@ def foreground(package="com.tencent.mm", token="a1b2", policy="showing=false"):
 
 def encode(image):
     return cv2.imencode(".png", image)[1].tobytes()
+
+
+class OptionalUsbTests(unittest.TestCase):
+    def test_missing_mac_usb_dependency_only_blocks_usb(self):
+        preview = UsbPreview("wechat")
+        with patch.object(sys, "platform", "darwin"), patch.dict(sys.modules, {"adbutils": None}):
+            with self.assertRaisesRegex(RuntimeError, "bash start.command --usb-setup"):
+                preview.screen()
+        self.assertTrue(preview.closed)
 
 
 class UsbPreviewTests(unittest.TestCase):

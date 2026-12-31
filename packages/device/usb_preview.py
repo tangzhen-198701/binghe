@@ -87,7 +87,11 @@ class UsbPreview:
         self._closed = True
         try:
             from adbutils import AdbClient
-
+        except ImportError:
+            import sys
+            setup = "bash start.command --usb-setup" if sys.platform == "darwin" else "pnpm run setup"
+            raise _Unavailable(f"缺少 USB 预览依赖，请运行 {setup}") from None
+        try:
             client = AdbClient(host="127.0.0.1", port=5037, socket_timeout=5)
             identity = _only_usb(client)
             device = client.device(transport_id=identity[1])

@@ -6,14 +6,16 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
-const pipe = '\\\\.\\pipe\\IceAgeAutoCompanionRaid'
+const windows = process.platform === 'win32'
+const python = windows ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+const pipe = windows ? '\\\\.\\pipe\\IceAgeAutoCompanionRaid' : './logs/raid.sock'
 if (process.argv.includes('--stop')) {
   connect(pipe).on('error',()=>console.log('未在运行')).end('stop')
 } else {
   mkdirSync('logs',{recursive:true})
   const web = process.argv.includes('--web')
   // Use the same validated policy as the desktop. One budget covers every web round.
-  const hours = web ? Number(execFileSync('.venv/Scripts/python.exe',
+  const hours = web ? Number(execFileSync(python,
     ['-X','utf8','scripts/raid_round.py','--print-report-hours'],
     {encoding:'utf8',windowsHide:true})) : 1
   const deadline = performance.now() + hours * 3600000
@@ -57,7 +59,7 @@ if (process.argv.includes('--stop')) {
         const started=performance.now()
         let errorOutput=false
         const result=await new Promise((resolve,reject)=>{
-          child=spawn(web?'.venv/Scripts/pythonw.exe':'.venv/Scripts/python.exe',['-u','-X','utf8','scripts/raid_round.py',...(web?['--web']:[])],{stdio:'pipe'})
+          child=spawn(web && windows ? '.venv/Scripts/pythonw.exe' : python,['-u','-X','utf8','scripts/raid_round.py',...(web?['--web']:[])],{stdio:'pipe'})
           child.stdin.on('error',()=>{})
           if(web){
             const current=child

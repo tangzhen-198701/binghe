@@ -39,6 +39,12 @@ class Target(IntEnum):
         return self in (Target.VISIBLE, Target.LOGIN) and previous in (Target.VISIBLE, Target.LOGIN)
 
 
+def available_targets(platform):
+    if platform == "darwin":
+        return (Target.USB, Target.LOGIN, Target.VISIBLE, Target.HEADLESS)
+    return tuple(Target)
+
+
 LABELS = {
     Target.DESKTOP: "PC 前台",
     Target.USB: "安卓 USB（只读）",
